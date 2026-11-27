@@ -52,5 +52,5 @@ jobs:
         with:
           app-name: 'anonymizer'
           slot-name: 'Production'
-          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_B0238AFF87034886BCAECA7FF93428EE }}
+          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE }}
           package: .

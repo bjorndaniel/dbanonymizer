@@ -6,7 +6,7 @@ DB Anonymizer is a web application that removes personal (GDPR-sensitive) inform
 
 Typical use: you copy a production database to a test or development environment and want data that looks real but no longer belongs to real people.
 
-A published version is available at **https://anonymizer.bjorndaniel.se**.
+A published version is available at **https://anonymizer.azurewebsites.net**. It runs on Azure's free tier, so the first load after a quiet period can take a few seconds while the app wakes up.
 
 Random person data comes from the free [randomuser.me](https://randomuser.me/) API.
 
@@ -55,7 +55,7 @@ Columns in the same table get their values from the same random person for each 
 
 > ⚠️ **The changes cannot be undone once committed.** Execute overwrites data in place. All updates run in a single transaction, so if something fails, everything is rolled back and the database is left as it was. Once the run succeeds, the original values are gone. **Always run it on a copy of your database and take a backup first.** Never point it at production.
 
-> 🔒 **About the hosted version:** DB Anonymizer is a Blazor Server app, so your connection string and your data go to the server running the app. With the hosted version at anonymizer.bjorndaniel.se, the database must also be reachable from that server over the internet. For sensitive databases, [run the application locally](#running-locally) instead.
+> 🔒 **About the hosted version:** DB Anonymizer is a Blazor Server app, so your connection string and your data go to the server running the app. With the hosted version at anonymizer.azurewebsites.net, the database must also be reachable from that server over the internet. For sensitive databases, [run the application locally](#running-locally) instead.
 
 You will need:
 
@@ -302,9 +302,28 @@ src/
 
 ## Deployment
 
-Every push to `main` runs the GitHub Actions workflow [`.github/workflows/main_anonymizer.yml`](.github/workflows/main_anonymizer.yml). It builds and publishes the app with .NET 10 and deploys it to the Azure Web App `anonymizer` (production slot) using a publish profile stored as a repository secret. You can also start it manually with *workflow_dispatch*.
+Every push to `main` runs the GitHub Actions workflow [`.github/workflows/main_anonymizer.yml`](.github/workflows/main_anonymizer.yml). It builds and publishes the app with .NET 10 and deploys it to the Azure Web App `anonymizer`, using the publish profile stored in the `AZUREAPPSERVICE_PUBLISHPROFILE` repository secret. You can also start it manually with *workflow_dispatch*.
 
-The app is published framework-dependent, so the Azure Web App's runtime stack must be set to **.NET 10** (Azure portal → the web app → *Configuration* → *General settings* → *Stack settings*).
+The Azure setup:
+
+| Resource | Value |
+|---|---|
+| Resource group | `rg-dbanonymizer` (West Europe) |
+| App Service plan | `plan-dbanonymizer`, Linux, Free (F1) |
+| Web app | `anonymizer`, runtime `DOTNETCORE\|10.0` |
+| Settings | WebSockets on (needed by Blazor Server), session affinity on, HTTPS only, TLS 1.2+, FTP disabled |
+
+The app is published framework-dependent, so the web app's runtime stack must match the target framework (currently **.NET 10**). If you upgrade the app later, change the stack too, either in the Azure portal or with:
+
+```bash
+az webapp config set -g rg-dbanonymizer -n anonymizer --linux-fx-version "DOTNETCORE|10.0"
+```
+
+If the publish profile is reset, store the new one in the secret with:
+
+```bash
+az webapp deployment list-publishing-profiles -g rg-dbanonymizer -n anonymizer --xml | gh secret set AZUREAPPSERVICE_PUBLISHPROFILE --repo bjorndaniel/dbanonymizer
+```
 
 ---
 
