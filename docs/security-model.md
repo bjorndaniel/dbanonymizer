@@ -1,6 +1,6 @@
 # Security model: DB Anonymizer
 
-**Last updated:** 2026-11-27, by CHORE-003
+**Last updated:** 2026-11-27, by CHORE-007
 
 ## Scope and assets
 DB Anonymizer is a Blazor Server app (.NET 10) that overwrites personal data in a Microsoft SQL Server database with generated values. There are two ways to run it. One is the **hosted instance**: a public Azure Web App (`anonymizer`, Linux, Free F1), deployed by GitHub Actions, with no sign-in, using `appsettings.json` with `RestrictConnections=true`, `MaxConcurrentRuns=2` and `MaxRowsPerRun=1000000`. The other is **local / self-hosted**: `dotnet run`, using `appsettings.Development.json` with no restrictions. The app has no database of its own and stores nothing on the server. Saved configs live in the visitor's browser.
@@ -40,7 +40,7 @@ DB Anonymizer is a Blazor Server app (.NET 10) that overwrites personal data in 
 | TB3 | App to DNS | The host name from the connection string | Looked up once, every address checked, then the connection goes to that IP with `HostNameInCertificate` set to the name. Exception: Azure SQL suffixes are connected to by name (`ConnectionGuard.cs:91-98`). |
 | TB4 | App to Entra ID token endpoint (`ActiveDirectoryServicePrincipal`) | Client ID and secret supplied by the visitor. The authority comes from the server's FedAuth info. | Not checked by the app; done inside SqlClient/MSAL. See T3 and the open questions. |
 | TB5 | Browser `localStorage` to app | Saved configs, read in one SignalR message | `ConfigStore`: typed `System.Text.Json` deserialization, errors caught, 256 KB limit on save (`src/Data/SaveConfig.cs`). Same-origin only. |
-| TB6 | GitHub repo and Actions to Azure Web App | Build artifact, publish profile | Repository secret. `Production` environment (its protection rules are not visible in the repo). Actions pinned to major tags. No `permissions:` block. |
+| TB6 | GitHub repo and Actions to Azure Web App | Build artifact, publish profile | Repository secret. `Production` environment (its protection rules are not visible in the repo). Actions pinned to full commit SHAs, version in a comment. Top-level `permissions: contents: read`, no job asks for more. |
 | TB7 | Configuration to app behaviour | `Anonymizer:*` settings, `ASPNETCORE_ENVIRONMENT` | `appsettings.json` defaults are safe for hosting. Environment variables and App Service settings override them, with no check at startup. |
 | TB8 | App host to Azure platform and internal networks | Any connection the process opens | Operational only, not in the repo: no VNet integration and no managed identity (README "Settings"). |
 
@@ -65,7 +65,7 @@ DB Anonymizer is a Blazor Server app (.NET 10) that overwrites personal data in 
 | T16 | Denial of service on the hosted instance: run slots held indefinitely, many concurrent connects or previews, large catalogs from a malicious server, large hub messages | TB1, TB2 | AS5: Execute unavailable for everyone, F1 quota exhausted | `MaxConcurrentRuns=2` (per process), `MaxRowsPerRun=1000000` checked in the preview and inside the transaction, one run per circuit, connect timeout of 30 s or less, 300 s and 30 s timeouts on preview and sample queries, run cancelled when the circuit is disposed. Gaps: the update and bulk copy have no timeout (`AnonymizerService.cs:369, 476`), so a slow or malicious server holds a slot while the circuit lives. Connect, columns and preview have no concurrency limit. No per-client rate limit. | partly |
 | T17 | The hosted app is used as an anonymous relay: brute-forcing or stuffing credentials against third-party SQL Servers (login errors are returned verbatim), or scanning | TB2 | AS8, and abuse complaints against the Azure subscription | Public targets only, and the connect timeout. No rate limit. | open |
 | T18 | Hosted protections switched off by configuration: `Anonymizer__*` environment variables, App Service settings, or `ASPNETCORE_ENVIRONMENT=Development` (no limits, detailed errors) | TB7 | Every protection in T1-T5 and T16 is lost | The defaults in `appsettings.json` are safe for hosting. App Service defaults to Production. There is no check at startup. | partly |
-| T19 | Supply chain or CI compromise deploys code that collects credentials | TB6 | All AS1 of every visitor | Deploys only from `main` or by manual dispatch. The publish profile is a repo secret, and FTP is disabled. NuGet versions are pinned exactly. JS is vendored and served from the app, with no CDN. Gaps: actions pinned by tag, not SHA. No `permissions:` block. Basic-auth publish profile instead of OIDC. No NuGet lock file. Bootstrap 4 is end-of-life. The `Production` environment's protection rules are unknown. | partly |
+| T19 | Supply chain or CI compromise deploys code that collects credentials | TB6 | All AS1 of every visitor | Deploys only from `main` or by manual dispatch. The publish profile is a repo secret, and FTP is disabled. Actions pinned to full commit SHAs, and the workflow token is `contents: read`. NuGet versions are pinned exactly. JS is vendored and served from the app, with no CDN. Gaps: action pins are updated by hand (no Dependabot). Basic-auth publish profile instead of OIDC. No NuGet lock file. Bootstrap 4 is end-of-life. The `Production` environment's protection rules are unknown. | partly |
 | T20 | Tampered or oversized `localStorage` config | TB5 | A broken page, or an oversized message | Typed deserialization, errors reported instead of thrown, 256 KB limit on save, 1 MB hub limit. Values to keep are stored in plain text in the browser (AS7), which the README documents. | mitigated |
 
 ## Assumptions and out of scope
@@ -86,3 +86,4 @@ DB Anonymizer is a Blazor Server app (.NET 10) that overwrites personal data in 
 
 ## Revisions
 - 2026-11-27 CHORE-003: first draft, written from the code and README with the user's confirmation (D1).
+- 2026-11-27 CHORE-007: TB6 and T19 updated: actions pinned to SHAs, `permissions: contents: read`. OIDC still open.
