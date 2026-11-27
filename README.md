@@ -334,7 +334,15 @@ The unit tests need nothing else. The integration tests run the anonymizer again
 DBANONYMIZER_TEST_SQL="Server=localhost,1433;User ID=sa;Password=Your_password123;TrustServerCertificate=True" dotnet test --project tests/DBAnonymizer.Tests
 ```
 
-Each run creates a temporary database and drops it afterwards. The GitHub Actions workflow runs all tests against a SQL Server service container before deploying.
+Each run creates a few temporary databases (named `DBAnonymizerTests_<guid>`) and drops them afterwards, on LocalDB and on `DBANONYMIZER_TEST_SQL` alike. A run that is killed before it finishes can leave its databases and files behind.
+
+Old leftovers are not removed by the tests. To delete them once, run this while **no tests are running**. It drops every matching database on the server named by `-S`, so use it only on a server kept for these tests: LocalDB, or the `DBANONYMIZER_TEST_SQL` server (for the Docker container above, replace `-S` and `-E` with `-S localhost,1433 -U sa -P <password>`):
+
+```bash
+sqlcmd -S "(localdb)\MSSQLLocalDB" -E -Q "DECLARE @sql nvarchar(max) = N''; SELECT @sql += N'ALTER DATABASE ' + QUOTENAME(name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ' + QUOTENAME(name) + N';' FROM sys.databases WHERE name LIKE N'DBAnonymizerTests[_]%'; EXEC sp_executesql @sql;"
+```
+
+The GitHub Actions workflow runs all tests against a SQL Server service container before deploying.
 
 ---
 

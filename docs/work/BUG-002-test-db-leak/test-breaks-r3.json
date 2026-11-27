@@ -1,0 +1,5 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests --filter \"FullyQualifiedName~SqlServerFixtureTests\"",
+  "breaks": [
+    {"id":"N1","description":"Q7 skip path does not drop the tracked name","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"            await CleanUpAfterFailedInitAsync();\n            SkipReason","replace":"            SkipReason"},
+    {"id":"N2","description":"Q8 real retry predicate: SqlException always retryable","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"e is SqlException s && RetryableErrors.Contains(s.Number)","replace":"e is SqlException"}
+  ] }
