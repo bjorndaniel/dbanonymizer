@@ -40,9 +40,6 @@
     <script src="js/bootstrap.bundle.min.js"></script>
     <script src="js/json-formatter.umd.js"></script>
     <script>
-        function shouldExecute() {
-            return confirm("Execute replacements in database?");
-        }
         function showJson(json) {
             const formatter = new JSONFormatter(JSON.parse(json), 1, { theme: 'dark' });
             const container = document.getElementById("jsonContainer");

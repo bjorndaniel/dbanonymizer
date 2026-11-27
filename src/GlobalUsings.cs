@@ -17,3 +17,6 @@ global using Microsoft.AspNetCore.Builder;
 global using Microsoft.Extensions.Configuration;
 global using System.Text;
 global using Bogus;
+global using System.Net;
+global using System.Net.Sockets;
+global using Microsoft.Extensions.Options;

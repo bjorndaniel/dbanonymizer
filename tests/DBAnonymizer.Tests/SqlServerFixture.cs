@@ -54,17 +54,38 @@ public sealed class SqlServerFixture : IAsyncLifetime
             return;
         }
         SqlConnection.ClearAllPools();
-        await ExecuteAsync(_serverConnectionString,
-            $"ALTER DATABASE [{_databaseName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{_databaseName}];");
+        foreach (var name in _extraDatabases.Append(_databaseName))
+        {
+            await ExecuteAsync(_serverConnectionString,
+                $"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}];");
+        }
     }
+
+    private readonly List<string> _extraDatabases = new();
+
+    /// <summary>Creates another database (dropped with the fixture), e.g. with a case-sensitive collation.</summary>
+    public async Task<string> CreateDatabaseAsync(string collation)
+    {
+        var name = $"DBAnonymizerTests_{Guid.NewGuid():N}";
+        await ExecuteAsync(_serverConnectionString!, $"CREATE DATABASE [{name}] COLLATE {collation};");
+        lock (_extraDatabases)
+        {
+            _extraDatabases.Add(name);
+        }
+        return new SqlConnectionStringBuilder(ConnectionString) { InitialCatalog = name }.ConnectionString;
+    }
+
+    public Task ExecuteInAsync(string connectionString, string sql) => ExecuteAsync(connectionString, sql);
 
     public void SkipIfUnavailable() => Assert.SkipWhen(SkipReason != null, SkipReason ?? "");
 
     public Task ExecuteAsync(string sql) => ExecuteAsync(ConnectionString, sql);
 
-    public async Task<List<object?[]>> QueryAsync(string sql)
+    public Task<List<object?[]>> QueryAsync(string sql) => QueryInAsync(ConnectionString, sql);
+
+    public async Task<List<object?[]>> QueryInAsync(string connectionString, string sql)
     {
-        await using var connection = new SqlConnection(ConnectionString);
+        await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = new SqlCommand(sql, connection);
         await using var reader = await command.ExecuteReaderAsync();

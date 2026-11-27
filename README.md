@@ -39,8 +39,8 @@ Random person data is generated locally with [Bogus](https://github.com/bchavez/
 
 1. You connect with a SQL Server connection string.
 2. You build a **replace list**: a set of `table + column + replace type` entries, for example `dbo.Customers.Email → Email`.
-3. When you click **Execute**, the application:
-   - checks every entry against the database schema, and skips (with a message) columns that don't exist, aren't text columns or are computed,
+3. When you click **Execute**, the application first checks the list against the database without changing anything: which tables and how many rows it will touch, which entries can't run, and anything else worth knowing (see [7. Execute](#7-execute)). You confirm by typing the database name.
+4. Then it:
    - starts **one transaction** for the whole run,
    - for each table: locks it, counts its rows, generates one random person per row and bulk copies them into a temporary table,
    - updates the table with **one set-based `UPDATE`** that numbers the rows and joins them to the generated people,
@@ -48,7 +48,7 @@ Random person data is generated locally with [Bogus](https://github.com/bchavez/
 
 Every row gets its own random value, so the data stays varied. It is not one placeholder repeated everywhere. Generated e-mail addresses, usernames and personal numbers are unique, so they work with unique indexes.
 
-Columns in the same table get their values from the same random person for each row, even when they have different *values to keep*. So if you anonymize `FirstName`, `LastName` and `Email` in one table, a row becomes `Emma`, `Johnson` and `emma.johnson@example.com`, not three unrelated people.
+Columns in the same table get their values from the same random person for each row, even when they have different *values to keep*. So if you anonymize `FirstName`, `LastName` and `Email` in one table, a row becomes `Emma`, `Johnson` and `emma.johnson17@example.com`, not three unrelated people.
 
 Because rows are matched by number rather than by primary key, tables without a primary key, or with a composite one, work too.
 
@@ -59,6 +59,8 @@ Because rows are matched by number rather than by primary key, tables without a 
 > ⚠️ **The changes cannot be undone once committed.** Execute overwrites data in place. All updates run in a single transaction, so if something fails, everything is rolled back and the database is left as it was. Once the run succeeds, the original values are gone. **Always run it on a copy of your database and take a backup first.** Never point it at production.
 
 > 🔒 **About the hosted version:** DB Anonymizer is a Blazor Server app, so your connection string and your data go to the server running the app. With the hosted version at anonymizer.azurewebsites.net, the database must also be reachable from that server over the internet. For sensitive databases, [run the application locally](#running-locally) instead.
+>
+> Because the hosted version is shared by everyone, it only accepts SQL logins (no Windows or managed-identity authentication) to public internet addresses (no `localhost`, LocalDB or private networks), shows only general connection errors, runs at most 2 anonymizations at a time and at most 1 000 000 rows per run. None of these limits apply when you run it locally; see [Settings](#settings).
 
 You will need:
 
@@ -79,7 +81,9 @@ Paste a SQL Server connection string into the **Connection string** field. The f
 Data Source=localhost;Initial Catalog=MyDatabase;User ID=sa;Password=YourPassword;TrustServerCertificate=True;
 ```
 
-Then click **Connect** or press **Enter**. The status line shows `Connecting...` and then `Connected to <database>`, and every base table appears in the **Tables** panel as `schema.table` (for example `dbo.Customers`).
+Then click **Connect** or press **Enter**. The status line shows `Connecting...` and then `Connected to <database> on <server>`, and every base table appears in the **Tables** panel as `schema.table` (for example `dbo.Customers`). The database and server you are connected to stay visible under the buttons.
+
+Everything you do afterwards, including **Execute**, uses the connection you connected with, never whatever is in the text box. If you change the connection string, **Execute** is disabled until you press **Connect** again.
 
 > Tip: Recent versions of `Microsoft.Data.SqlClient` encrypt connections by default. If you connect to a local server with a self-signed certificate, add `TrustServerCertificate=True;` to your connection string.
 
@@ -144,16 +148,19 @@ When the replace list is complete:
 
 1. Consider clicking **Save config** first (see below), so you can run the same setup again later.
 2. Click the red **Execute** button.
-3. Confirm the browser prompt *"Execute replacements in database?"*.
+3. The application checks the list against the database, without changing anything, and shows a confirmation with:
+   - the server and database that will be changed,
+   - every table, its row count and the columns that will be anonymized,
+   - **skipped** entries: entries that can't run, so the real data in those columns stays. Reasons are a missing table or column (for example after a rename), a non-text or computed column, a table with a row-level security policy (it could hide rows from the update) or a memory-optimized table,
+   - warnings, for example values that will be cut to the column length, and places where old values survive: the history table of a system-versioned (temporal) table, change data capture, and triggers that may copy old values to audit tables.
+4. Type the **database name** to confirm. Anything else, or Cancel, changes nothing.
 
-A loading animation is shown while the application works. Progress messages such as `Generating 1200 values for dbo.Customers...` and `Anonymized FirstName, Email in dbo.Customers (1200 rows).` appear in the status line and under **Messages**. When it is done, you will see `Finished database replacements.` and the replace list is cleared.
+While a run is in progress, **Execute**, **Connect**, **Save config** and **Load config** are disabled. A loading animation is shown, and progress messages such as `Generating 1200 values for dbo.Customers...` and `Anonymized FirstName, Email in dbo.Customers (1200 rows).` appear in the status line and under **Messages**. When it is done, you will see `Finished database replacements.`, and the entries that ran are removed from the replace list. Skipped entries stay in the list, so you can fix or remove them.
 
-- If you cancel the confirmation, nothing happens and your replace list is kept.
 - If an error occurs, all changes are rolled back, you will see `An error occurred, all changes were rolled back: <error>`, and your replace list is kept so you can fix the problem and try again.
-- Entries that can't be run (missing table or column, non-text or computed column) are skipped with a message. The other columns are still processed.
 - If you close the page while a run is in progress, the run is cancelled and rolled back.
 
-Each table is updated with a single statement, so even large tables are fast. Commands have no timeout.
+Each table is updated with a single statement, so even large tables are fast. The update itself has no timeout.
 
 ---
 
@@ -161,13 +168,13 @@ Each table is updated with a single statement, so even large tables are fast. Co
 
 | Replace type | Badge in list | Example output | Notes |
 |---|---|---|---|
-| **Email** | ✉ envelope icon | `emma.johnson@example.com` | Always uses the reserved `@example.com` domain, so mail can never reach anyone. Lower-case ASCII. A number is added when needed to keep addresses unique (`emma.johnson2@example.com`). |
+| **Email** | ✉ envelope icon | `emma.johnson17@example.com` | Always uses the reserved `@example.com` domain, so mail can never reach anyone. Lower-case ASCII. The number makes every address in a run unique. |
 | **First and last name** | `F&L` | `Emma Johnson` | Separated by a space |
 | **First name** | `F` | `Emma` | |
 | **Last name** | `L` | `Johnson` | |
-| **Personal number (yyyymmdd-xxxx)** | 💳 card icon | `19300101-6595` | Taken from [Skatteverket's official test personal numbers](https://skatteverket.entryscape.net/rowstore/dataset/b4de7df7-63c0-4e7e-bb59-1f156a591763) (birth years 1930–2019, about 31 800 numbers). They have a valid check digit, so applications that validate them accept them, but they are never assigned to real people. They are unique until the list runs out; a table with more rows gets repeats, and you will see a message about it. |
-| **Phonenumber** | ☎ phone icon | `(473) 847-4165` | US-style; the format varies (`905-994-8126`, `420.265.0348`, ...) |
-| **Username** | 👤 person icon | `emma_johnson16` | Lower-case ASCII, unique |
+| **Personal number (yyyymmdd-xxxx)** | 💳 card icon | `19300101-6595` | Taken from [Skatteverket's official test personal numbers](https://skatteverket.entryscape.net/rowstore/dataset/b4de7df7-63c0-4e7e-bb59-1f156a591763) (birth years 1930–2019, about 31 800 numbers). They have a valid check digit, so applications that validate them accept them, but they are never assigned to real people. They are unique within a run until the list runs out (only columns that use personal numbers use up the list); after that they repeat, and you will see a warning about it. |
+| **Phonenumber** | ☎ phone icon | `(473) 555-0142` | North American numbers in the 555-0100 to 555-0199 range, which is reserved for fictional use, so they can't reach a real person. Not unique. |
+| **Username** | 👤 person icon | `emma_johnson17` | Lower-case ASCII. The number makes every username in a run unique. |
 | **Firstname.Lastname** | `F.L` | `Emma.Johnson` | Handy for login names or display names |
 
 Names are English-locale names from Bogus. E-mail addresses and usernames are always plain ASCII.
@@ -231,14 +238,17 @@ Configs saved before `ReplaceEmptyValues` existed load with it set to `false`, s
 
 Check these before running against your database:
 
-- **SQL Server only.** The app uses `Microsoft.Data.SqlClient`. Other database engines are not supported.
+- **SQL Server 2016 or later, or Azure SQL.** The app uses `Microsoft.Data.SqlClient`. Other database engines are not supported.
 - **Any table works**, with or without a primary key.
 - **Only text columns** (`char`, `varchar`, `nchar`, `nvarchar`, `text`, `ntext`) can be anonymized. Other columns, and computed columns, are skipped with a message.
 - **Column length:** values longer than the column are cut to fit. A personal number needs 13 characters.
 - **NULL and empty values are kept** unless you tick *Also fill empty (NULL) values*.
 - **Values to keep** must match exactly. The comparison follows the column's collation, which is usually case-insensitive.
+- **Table and column names are matched exactly**, so case-sensitive databases work. A saved config with different casing still works when the name is unambiguous.
+- **Tables with row-level security** and **memory-optimized tables** are skipped. A security policy can hide rows from the update, which would leave real data behind. Note that the check only sees policies your login is allowed to see.
 - **Triggers and constraints** on the target tables run as usual. A failing constraint rolls back the whole run.
-- **Old values can survive elsewhere.** System-versioned (temporal) tables keep the old values in their history table, and audit triggers, change data capture and backups may hold copies too. Clean those up separately.
+- **Old values can survive elsewhere.** System-versioned (temporal) tables keep the old values in their history table, and audit triggers, change data capture and backups may hold copies too. The confirmation warns about temporal tables, change data capture and triggers on the target tables; clean those up separately.
+- **The same value gets different fake values in different tables.** If `Users.Email` and `Orders.Email` hold the same address, they get two unrelated addresses.
 - **One big transaction, with table locks.** Each table is locked exclusively from the moment it is processed until the run finishes. On very large tables the transaction can grow the transaction log. Run it when nobody else is using the database.
 
 ---
@@ -261,6 +271,18 @@ dotnet run --project src/DBAnonymizer.csproj
 Then open **https://localhost:5001** (or http://localhost:5000) in your browser. `dotnet run` uses the *DBAnonymizer* launch profile, which sets `ASPNETCORE_ENVIRONMENT=Development`.
 
 You can also open `src/DBAnonymizer.sln` in Visual Studio and press **F5**. Both the *DBAnonymizer* and *IIS Express* launch profiles are configured in `src/Properties/launchSettings.json`.
+
+### Settings
+
+The `Anonymizer` section in `appsettings.json` controls the protections for a shared, public server:
+
+| Setting | `appsettings.json` (hosted) | `appsettings.Development.json` | Meaning |
+|---|---|---|---|
+| `RestrictConnections` | `true` | `false` | Only SQL logins to public addresses, no Windows/managed-identity authentication, `AttachDBFilename` or failover partners, and general connection errors. |
+| `MaxConcurrentRuns` | `2` | `0` | How many runs may execute at once on the server. `0` means no limit. |
+| `MaxRowsPerRun` | `1000000` | `0` | The most rows one run may touch. `0` means no limit. |
+
+`dotnet run` and Visual Studio use the Development settings, so there are no limits locally. If you publish the app and run it yourself (for example inside your own network), you can switch them off with environment variables, such as `Anonymizer__RestrictConnections=false`.
 
 ### Try it with a throwaway SQL Server
 
@@ -309,13 +331,15 @@ Each run creates a temporary database and drops it afterwards. The GitHub Action
 src/
 ├── Pages/
 │   ├── Index.razor              # The main (and only) page: UI and interaction logic
-│   └── _Host.cshtml             # Host page, JS helpers (confirm dialog, JSON viewer)
+│   └── _Host.cshtml             # Host page, JS helpers (JSON viewer)
 ├── Components/
 │   ├── SaveModal.razor          # "Save config" dialog
 │   └── ItemsToKeepModal.razor   # "Values to keep" dialog
 ├── Data/
-│   ├── AnonymizerService.cs     # DB access: schema lookup, bulk copy, running the updates
+│   ├── AnonymizerService.cs     # DB access: schema lookup, preview, bulk copy, running the updates
 │   ├── ReplacePlan.cs           # Checks the replace list against the schema, builds the SQL
+│   ├── ConnectionGuard.cs       # Connection string rules for the hosted version
+│   ├── AnonymizerOptions.cs     # Settings, and the limit on concurrent runs
 │   ├── FakePersonGenerator.cs   # Random people (Bogus), unique e-mails/usernames
 │   ├── TestPersonalNumbers.txt  # Skatteverket's test personal numbers (embedded resource)
 │   ├── ReplaceTypes.cs          # The replace types and their values
@@ -327,10 +351,10 @@ src/
 ├── Startup.cs / Program.cs      # ASP.NET Core / Blazor Server setup
 └── wwwroot/                     # Bootstrap, icons, CSS, JS
 tests/
-└── DBAnonymizer.Tests/          # xUnit unit tests + SQL Server integration tests
+└── DBAnonymizer.Tests/          # xUnit unit tests, SQL Server integration tests, bUnit page tests
 ```
 
-**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4, Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), [Bogus](https://github.com/bchavez/Bogus), Microsoft.Data.SqlClient, xUnit v3.
+**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4, Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), [Bogus](https://github.com/bchavez/Bogus), Microsoft.Data.SqlClient, xUnit v3, bUnit.
 
 ---
 

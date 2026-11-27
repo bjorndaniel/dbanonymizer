@@ -17,6 +17,8 @@ public class Startup
         services.AddBlazoredModal();
         services.AddBlazoredLocalStorage();
         services.AddMediaQueryService();
+        services.Configure<AnonymizerOptions>(Configuration.GetSection(AnonymizerOptions.SectionName));
+        services.AddSingleton<RunLimiter>();
         services.AddScoped<AnonymizerService>();
         // Scoped: one per Blazor circuit, so status messages only reach the user they belong to.
         services.AddScoped<MessageService>();

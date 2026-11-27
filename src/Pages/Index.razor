@@ -33,9 +33,9 @@
                 @onclick="@(async () => await ExecuteReplace())">
             Execute
         </button>
-        <button class="btn btn-success mb-2" @onclick="@(async () => await Save())">Save config</button>
+        <button class="btn btn-success mb-2" disabled="@IsRunning" @onclick="@(async () => await Save())">Save config</button>
         <button type="button" class="btn btn-secondary dropdown-toggle mb-2" data-toggle="dropdown" aria-haspopup="true"
-                aria-expanded="false">
+                aria-expanded="false" disabled="@IsRunning">
             Load config
         </button>
         <div class="dropdown-menu">
@@ -50,6 +50,16 @@
                 }
             }
         </div>
+        <p class="mb-1">
+            @if (IsConnected && !IsConnectionStringChanged)
+            {
+                <small>Connected to <strong>@ConnectedDatabase</strong> on <strong>@ConnectedServer</strong></small>
+            }
+            else if (IsConnected)
+            {
+                <small class="text-warning">The connection string has changed. Press Connect before you execute (still connected to @ConnectedDatabase on @ConnectedServer).</small>
+            }
+        </p>
     </div>
 </div>
 <div class="row status-row">
@@ -258,8 +268,17 @@
     private List<ColumnInfo> AllColumnNames { get; set; } = new List<ColumnInfo>();
     private IEnumerable<String> TableNames { get; set; } = new List<string>();
     private IEnumerable<ColumnInfo> ColumnNames { get; set; } = new List<ColumnInfo>();
-    private bool IsConnectDisabled => string.IsNullOrWhiteSpace(ConnectionString);
-    private bool IsExecuteDisabled => !ReplaceObjects?.Any() ?? true;
+    // Everything that touches the database uses the connection string that Connect
+    // succeeded with, never whatever is in the text box at the time.
+    private string ConnectedConnectionString { get; set; } = "";
+    private string ConnectedServer { get; set; } = "";
+    private string ConnectedDatabase { get; set; } = "";
+    private bool IsConnected => !string.IsNullOrEmpty(ConnectedConnectionString);
+    private bool IsConnectionStringChanged => IsConnected && ConnectionString != ConnectedConnectionString;
+    private bool IsRunning { get; set; }
+    private bool IsConnectDisabled => IsRunning || string.IsNullOrWhiteSpace(ConnectionString);
+    private bool IsExecuteDisabled => IsRunning || !IsConnected || IsConnectionStringChanged || !ReplaceObjects.Any();
+    private const int MaxConfirmLines = 25;
 
     private bool IsColumnSelectDisabled => string.IsNullOrWhiteSpace(SelectedColumn) ||
                                            string.IsNullOrWhiteSpace(SelectedReplaceType);
@@ -309,7 +328,16 @@
 
     private async Task Connect()
     {
-        AllTableNames = (await Service.ConnectToDatabase(ConnectionString)).ToList();
+        if (IsRunning)
+        {
+            return;
+        }
+        var connectionString = ConnectionString;
+        var result = await Service.ConnectToDatabase(connectionString);
+        ConnectedConnectionString = result.Connected ? connectionString : "";
+        ConnectedServer = result.Server;
+        ConnectedDatabase = result.Database;
+        AllTableNames = result.Tables.ToList();
         TableNames = ApplyFilter(AllTableNames, TableFilter);
         AllColumnNames = new List<ColumnInfo>();
         ColumnNames = AllColumnNames;
@@ -321,7 +349,7 @@
     {
         SelectedTable = tableName;
         ClearSelectedColumn();
-        AllColumnNames = (await Service.GetColumns(tableName, ConnectionString)).ToList();
+        AllColumnNames = (await Service.GetColumns(tableName, ConnectedConnectionString)).ToList();
         ColumnNames = ApplyFilter(AllColumnNames, ColumnFilter);
     }
 
@@ -355,7 +383,7 @@
     {
         try
         {
-            var (before, after) = await Service.ShowExample(SelectedReplaceType, SelectedColumn, SelectedTable, ConnectionString);
+            var (before, after) = await Service.ShowExample(SelectedReplaceType, SelectedColumn, SelectedTable, ConnectedConnectionString);
             BeforeAnonymize = before;
             AfterAnonymize = after;
         }
@@ -396,32 +424,110 @@
 
     private async Task ExecuteReplace()
     {
-        var shouldExecute = await JSRuntime.InvokeAsync<bool>("shouldExecute");
-        if (!shouldExecute)
+        if (IsExecuteDisabled)
         {
             return;
         }
+        // Set before the first await, so a second click can't start another run.
+        IsRunning = true;
         try
         {
+            var connectionString = ConnectedConnectionString;
+            var database = ConnectedDatabase;
+            MessageService.SendMessage("Checking the replace list...");
+            var preview = await Service.PreviewReplace(ReplaceObjects, connectionString, _cancellation.Token);
+            if (preview.Error != null)
+            {
+                MessageService.SendMessage(preview.Error);
+                return;
+            }
+            if (preview.Tables.Count == 0)
+            {
+                foreach (var entry in preview.Skipped)
+                {
+                    MessageService.SendMessage(entry.Message);
+                }
+                MessageService.SendMessage("Nothing to replace: none of the columns in the list can be anonymized.");
+                return;
+            }
+
+            foreach (var entry in preview.Skipped)
+            {
+                MessageService.SendMessage(entry.Message);
+            }
+            foreach (var warning in preview.Warnings)
+            {
+                MessageService.SendMessage(warning);
+            }
+            var typed = await JSRuntime.InvokeAsync<string?>("prompt", BuildConfirmText(preview, ConnectedServer, database), "");
+            if (typed == null)
+            {
+                return;
+            }
+            if (typed.Trim() != database)
+            {
+                MessageService.SendMessage("The database name didn't match, nothing was changed.");
+                return;
+            }
+
             ShowLoading = true;
-            await InvokeAsync(() => StateHasChanged());
-            var succeeded = await Service.ExecuteReplace(ReplaceObjects, ConnectionString, _cancellation.Token);
+            await InvokeAsync(StateHasChanged);
+            var succeeded = await Service.ExecuteReplace(ReplaceObjects, connectionString, _cancellation.Token, allowSkipped: true);
             if (succeeded)
             {
-                // Replace the list rather than clearing it, so a loaded config is left untouched.
-                ReplaceObjects = new List<ReplaceObject>();
+                // Keep the entries that were skipped, so they can be fixed and run again.
+                // A new list is used, so a loaded config is left untouched.
+                var skipped = preview.Skipped.Select(s => s.Entry).ToHashSet();
+                ReplaceObjects = ReplaceObjects.Where(skipped.Contains).ToList();
                 SelectedReplaceObject = null!;
+                if (ReplaceObjects.Any())
+                {
+                    MessageService.SendMessage($"Finished. {ReplaceObjects.Count} skipped entries are still in the list; their data was not changed.");
+                }
             }
         }
-        catch (Exception e)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
             MessageService.SendMessage(e.Message);
         }
         finally
         {
+            IsRunning = false;
             ShowLoading = false;
-            await InvokeAsync(() => StateHasChanged());
+            await InvokeAsync(StateHasChanged);
         }
+    }
+
+    private static string BuildConfirmText(ReplacePreview preview, string server, string database)
+    {
+        var lines = new List<string>
+        {
+            $"This overwrites data in database \"{database}\" on server \"{server}\". It cannot be undone.",
+            "",
+            $"Will anonymize {preview.TotalRows} rows:"
+        };
+        lines.AddRange(preview.Tables.Select(t => $"  {t.TableName} ({t.Rows} rows): {string.Join(", ", t.Columns)}"));
+        if (preview.Skipped.Any())
+        {
+            lines.Add("");
+            lines.Add("SKIPPED, the real data in these columns stays:");
+            lines.AddRange(preview.Skipped.Select(s => $"  {s.Entry.TableName}.{s.Entry.ColumnName}: {s.Reason}"));
+        }
+        if (preview.Warnings.Any())
+        {
+            lines.Add("");
+            lines.Add("Warnings:");
+            lines.AddRange(preview.Warnings.Select(w => $"  {w}"));
+        }
+        if (lines.Count > MaxConfirmLines)
+        {
+            var hidden = lines.Count - MaxConfirmLines;
+            lines = lines.Take(MaxConfirmLines).ToList();
+            lines.Add($"  ...and {hidden} more lines (all listed under Messages).");
+        }
+        lines.Add("");
+        lines.Add($"Type the database name ({database}) to continue:");
+        return string.Join("\n", lines);
     }
 
     private async Task UpdateUI(object sender, MessageEventArgs args)
@@ -476,6 +582,10 @@
 
     private void LoadConfig(DBAnonymizerConfig config)
     {
+        if (IsRunning)
+        {
+            return;
+        }
         // Work on a copy so edits and executions don't change the saved config in memory.
         ReplaceObjects = JsonSerializer.Deserialize<List<ReplaceObject>>(JsonSerializer.Serialize(config.ReplaceObjects)) ?? new List<ReplaceObject>();
         SelectedReplaceObject = null!;

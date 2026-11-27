@@ -23,12 +23,10 @@ public sealed class FakePersonGenerator
     private static readonly Lazy<string[]> TestPersonalNumbersList = new(LoadTestPersonalNumbers);
 
     private readonly Faker _faker;
-    private readonly HashSet<string> _emails = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _usernames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string _locale;
+    private long _sequence;
     private string[]? _personalNumberPool;
     private int _personalNumberIndex;
-
-    private readonly string _locale;
 
     public FakePersonGenerator(int? seed = null, string locale = "en")
     {
@@ -40,7 +38,16 @@ public sealed class FakePersonGenerator
         }
     }
 
-    public FakePerson Next()
+    /// <summary>How many personal numbers can still be handed out before they start to repeat.</summary>
+    public int RemainingPersonalNumbers => _personalNumberPool == null
+        ? TestPersonalNumbersList.Value.Length
+        : _personalNumberPool.Length - _personalNumberIndex;
+
+    /// <param name="includePersonalNumber">
+    /// Only take a personal number when it is used, so tables that don't need one
+    /// don't use up the limited list of test numbers.
+    /// </param>
+    public FakePerson Next(bool includePersonalNumber = true)
     {
         var gender = _faker.PickRandom<Bogus.DataSets.Name.Gender>();
         var firstName = _faker.Name.FirstName(gender);
@@ -49,17 +56,28 @@ public sealed class FakePersonGenerator
         var asciiFirst = OrFallback(ToAscii(Transliterater.Translate(firstName, _locale)), "user");
         var asciiLast = OrFallback(ToAscii(Transliterater.Translate(lastName, _locale)), "anon");
 
-        var email = MakeUnique($"{asciiFirst}.{asciiLast}", _emails, x => $"{x}@{EmailDomain}");
-        var username = MakeUnique(OrFallback(ToAscii(Transliterater.Translate(_faker.Internet.UserName(firstName, lastName), _locale), "._"), asciiFirst), _usernames, x => x);
+        // Unique by construction: the base never ends in a digit, and the sequence number
+        // after it is unique within this generator. Nothing has to be remembered, so memory
+        // stays flat no matter how many rows are generated.
+        var sequence = ++_sequence;
+        var email = $"{WithoutTrailingDigits($"{asciiFirst}.{asciiLast}", "user")}{sequence}@{EmailDomain}";
+        var usernameBase = ToAscii(Transliterater.Translate(_faker.Internet.UserName(firstName, lastName), _locale), "._");
+        var username = $"{WithoutTrailingDigits(usernameBase, asciiFirst)}{sequence}";
 
-        return new FakePerson(firstName, lastName, email, username, GeneratePhone(), NextPersonalNumber());
+        return new FakePerson(
+            firstName,
+            lastName,
+            email,
+            username,
+            GeneratePhone(),
+            includePersonalNumber ? NextPersonalNumber() : "");
     }
 
-    public IEnumerable<FakePerson> Generate(long count)
+    public IEnumerable<FakePerson> Generate(long count, bool includePersonalNumber = true)
     {
         for (long i = 0; i < count; i++)
         {
-            yield return Next();
+            yield return Next(includePersonalNumber);
         }
     }
 
@@ -100,13 +118,12 @@ public sealed class FakePersonGenerator
         return numbers.ToArray();
     }
 
-    private string GeneratePhone()
-    {
-        // Some locales add extensions ("x1234"), which only make the value longer.
-        var phone = _faker.Phone.PhoneNumber();
-        var extension = phone.IndexOf(" x", StringComparison.Ordinal);
-        return extension > 0 ? phone[..extension] : phone;
-    }
+    /// <summary>
+    /// A North American number in the 555-0100 to 555-0199 range, which is reserved for
+    /// fictional use in every area code, so it can never reach a real person.
+    /// </summary>
+    private string GeneratePhone() =>
+        $"({_faker.Random.Int(2, 9)}{_faker.Random.Int(0, 9)}{_faker.Random.Int(0, 9)}) 555-01{_faker.Random.Int(0, 99):D2}";
 
     /// <summary>Luhn check digit as used by Swedish personal numbers (weights 2,1,2,1,...) over the 9 digits yymmddnnn.</summary>
     public static int LuhnCheckDigit(string digits)
@@ -161,13 +178,12 @@ public sealed class FakePersonGenerator
     private static string OrFallback(string value, string fallback) =>
         string.IsNullOrEmpty(value) ? fallback : value;
 
-    private static string MakeUnique(string baseValue, HashSet<string> used, Func<string, string> format)
-    {
-        var candidate = format(baseValue);
-        for (var n = 2; !used.Add(candidate); n++)
-        {
-            candidate = format($"{baseValue}{n}");
-        }
-        return candidate;
-    }
+    private static readonly char[] TrailingDigitsAndSeparators = "0123456789._".ToCharArray();
+
+    /// <summary>
+    /// Removes trailing digits and separators, so the value ends in a letter and a number
+    /// can be appended unambiguously.
+    /// </summary>
+    private static string WithoutTrailingDigits(string value, string fallback) =>
+        OrFallback(value.TrimEnd(TrailingDigitsAndSeparators), fallback);
 }

@@ -15,67 +15,94 @@ public sealed record ColumnReplacement(
 public sealed record TablePlan(
     string TableName,
     IReadOnlyList<FakeColumn> FakeColumns,
-    IReadOnlyList<ColumnReplacement> Columns);
+    IReadOnlyList<ColumnReplacement> Columns)
+{
+    public bool NeedsPersonalNumbers => FakeColumns.Any(c => c.ReplaceType == ReplaceTypes.PersonalNumber);
+}
 
-public sealed record ReplacePlanResult(IReadOnlyList<TablePlan> Plans, IReadOnlyList<string> Warnings);
+/// <summary>What the database says about a table in the replace list.</summary>
+/// <param name="Columns">Empty when the table was not found.</param>
+public sealed record TableSchema(
+    IReadOnlyList<ColumnInfo> Columns,
+    bool HasRowLevelSecurity = false,
+    bool IsMemoryOptimized = false,
+    bool IsTemporal = false,
+    bool IsTrackedByCdc = false,
+    int EnabledTriggers = 0)
+{
+    public static TableSchema NotFound { get; } = new(Array.Empty<ColumnInfo>());
+}
+
+/// <summary>An entry in the replace list that will not be run, so its real data stays.</summary>
+public sealed record SkippedEntry(ReplaceObject Entry, string Reason)
+{
+    public string Message => $"Skipping {Entry.TableName}.{Entry.ColumnName}: {Reason}";
+}
+
+/// <param name="Skipped">Entries that cannot be run. Their data would be left as it is.</param>
+/// <param name="Warnings">Things worth knowing that don't stop an entry from running.</param>
+public sealed record ReplacePlanResult(
+    IReadOnlyList<TablePlan> Plans,
+    IReadOnlyList<SkippedEntry> Skipped,
+    IReadOnlyList<string> Warnings);
 
 public static class ReplacePlanner
 {
     /// <summary>
     /// Checks the replace list against the schema and groups it by table. Entries that
     /// cannot be run (unknown table or column, non-text or computed column, unknown
-    /// replace type, duplicates) are left out with a warning.
+    /// replace type, tables the update can't fully reach) are returned as skipped.
     /// </summary>
-    /// <param name="columnsByTable">The columns of each table in the replace list, keyed by "schema.table".</param>
+    /// <param name="schemaByTable">The schema of each table in the replace list, keyed by "schema.table" exactly as in the list.</param>
     public static ReplacePlanResult CreatePlans(
         IEnumerable<ReplaceObject> replaceObjects,
-        IReadOnlyDictionary<string, IReadOnlyList<ColumnInfo>> columnsByTable)
+        IReadOnlyDictionary<string, TableSchema> schemaByTable)
     {
+        var skipped = new List<SkippedEntry>();
         var warnings = new List<string>();
         var plans = new List<TablePlan>();
-        var lookup = new Dictionary<string, IReadOnlyList<ColumnInfo>>(columnsByTable, StringComparer.OrdinalIgnoreCase);
 
-        foreach (var group in replaceObjects.GroupBy(x => x.TableName, StringComparer.OrdinalIgnoreCase))
+        // Names are compared exactly: in a case-sensitive database, dbo.Users and dbo.users
+        // are two different tables.
+        foreach (var group in replaceObjects.GroupBy(x => x.TableName, StringComparer.Ordinal))
         {
-            if (!lookup.TryGetValue(group.Key, out var tableColumns) || tableColumns.Count == 0)
+            var table = schemaByTable.TryGetValue(group.Key, out var found) ? found : TableSchema.NotFound;
+            var tableProblem =
+                table.Columns.Count == 0 ? "the table was not found." :
+                table.HasRowLevelSecurity ? "the table has a row-level security policy, which can hide rows from the update." :
+                table.IsMemoryOptimized ? "memory-optimized tables are not supported." :
+                null;
+            if (tableProblem != null)
             {
-                warnings.Add($"Skipping {group.Key}: the table was not found.");
+                skipped.AddRange(group.Select(x => new SkippedEntry(x, tableProblem)));
                 continue;
             }
 
             var fakeColumns = new List<FakeColumn>();
             var replacements = new List<ColumnReplacement>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var replacer in group)
             {
                 var name = $"{group.Key}.{replacer.ColumnName}";
-                var column = tableColumns.FirstOrDefault(c => string.Equals(c.Name, replacer.ColumnName, StringComparison.OrdinalIgnoreCase));
-                if (column == null)
+                var column = FindColumn(table.Columns, replacer.ColumnName);
+                var problem =
+                    column == null ? "the column was not found." :
+                    !ReplaceTypes.IsKnown(replacer.ReplaceType) ? $"unknown replace type '{replacer.ReplaceType}'." :
+                    column.IsComputed ? "computed columns cannot be updated." :
+                    !column.IsText ? $"it is a {column.DisplayType} column, only text columns can be anonymized." :
+                    null;
+                if (problem != null)
                 {
-                    warnings.Add($"Skipping {name}: the column was not found.");
+                    skipped.Add(new SkippedEntry(replacer, problem));
                     continue;
                 }
-                if (!ReplaceTypes.IsKnown(replacer.ReplaceType))
+                if (!seen.Add(column!.Name))
                 {
-                    warnings.Add($"Skipping {name}: unknown replace type '{replacer.ReplaceType}'.");
+                    // The column is still anonymized, by its first entry.
+                    warnings.Add($"{name} is in the replace list more than once; only the first entry is used.");
                     continue;
                 }
-                if (column.IsComputed)
-                {
-                    warnings.Add($"Skipping {name}: computed columns cannot be updated.");
-                    continue;
-                }
-                if (!column.IsText)
-                {
-                    warnings.Add($"Skipping {name}: it is a {column.DisplayType} column, only text columns can be anonymized.");
-                    continue;
-                }
-                if (!seen.Add(column.Name))
-                {
-                    warnings.Add($"Skipping {name}: it is in the replace list more than once.");
-                    continue;
-                }
-                if (column.MaxLength is > 0 and var length && length < RecommendedLength(replacer.ReplaceType))
+                if (column.MaxLength is > 0 and var length && length < ReplacePlanner.RecommendedLength(replacer.ReplaceType))
                 {
                     warnings.Add($"{name} is {column.DisplayType}: generated values longer than {length} characters are cut off.");
                 }
@@ -100,16 +127,43 @@ public static class ReplacePlanner
             if (replacements.Count > 0)
             {
                 plans.Add(new TablePlan(group.Key, fakeColumns, replacements));
+                if (table.IsTemporal)
+                {
+                    warnings.Add($"{group.Key} is a system-versioned (temporal) table: its history table keeps the old values. Clean it up separately.");
+                }
+                if (table.IsTrackedByCdc)
+                {
+                    warnings.Add($"{group.Key} is tracked by change data capture: the change tables keep the old values. Clean them up separately.");
+                }
+                if (table.EnabledTriggers > 0)
+                {
+                    warnings.Add($"{group.Key} has {table.EnabledTriggers} enabled trigger(s), which run for the update and may copy the old values, for example to an audit table.");
+                }
             }
         }
-        return new ReplacePlanResult(plans, warnings);
+        return new ReplacePlanResult(plans, skipped, warnings);
+    }
+
+    /// <summary>
+    /// The exact name wins. Otherwise a single match that differs only in case is used, so
+    /// configs saved with other casing still work in case-insensitive databases.
+    /// </summary>
+    private static ColumnInfo? FindColumn(IReadOnlyList<ColumnInfo> columns, string name)
+    {
+        var exact = columns.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
+        if (exact != null)
+        {
+            return exact;
+        }
+        var matches = columns.Where(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     /// <summary>The length a column needs so that values of the type are (almost) never cut off.</summary>
     public static int RecommendedLength(string replaceType) => replaceType switch
     {
         ReplaceTypes.PersonalNumber => 13,
-        ReplaceTypes.PhoneNumber => 20,
+        ReplaceTypes.PhoneNumber => 14,
         ReplaceTypes.FirstName or ReplaceTypes.LastName => 30,
         _ => 50
     };
@@ -126,6 +180,10 @@ public static class ReplaceSqlBuilder
     /// </summary>
     public static string LockAndCount(TablePlan plan) =>
         $"SELECT COUNT_BIG(*) FROM {SqlHelper.QuoteTableName(plan.TableName)} WITH (TABLOCKX, HOLDLOCK);";
+
+    /// <summary>Row count for the preview. No lock: nothing is changed yet.</summary>
+    public static string Count(TablePlan plan) =>
+        $"SELECT COUNT_BIG(*) FROM {SqlHelper.QuoteTableName(plan.TableName)};";
 
     public static string CreateFakeTable(TablePlan plan) =>
         $"CREATE TABLE {FakeTable} ([rn] bigint NOT NULL PRIMARY KEY, " +

@@ -82,10 +82,35 @@ public class FakePersonGeneratorTests
     }
 
     [Fact]
-    public void Phone_numbers_have_no_extension()
+    public void Phone_numbers_are_in_the_range_reserved_for_fiction()
     {
         var generator = new FakePersonGenerator(seed: 5);
-        Assert.All(generator.Generate(1_000), p => Assert.DoesNotContain(" x", p.Phone));
+        Assert.All(generator.Generate(1_000), p => Assert.Matches(@"^\([2-9]\d{2}\) 555-01\d{2}$", p.Phone));
+    }
+
+    [Fact]
+    public void Personal_numbers_are_only_used_up_when_asked_for()
+    {
+        var generator = new FakePersonGenerator(seed: 8);
+        var total = FakePersonGenerator.TestPersonalNumbers.Count;
+
+        var withoutNumbers = generator.Generate(100, includePersonalNumber: false).ToList();
+        Assert.All(withoutNumbers, p => Assert.Equal("", p.PersonalNumber));
+        Assert.Equal(total, generator.RemainingPersonalNumbers);
+
+        generator.Generate(10).ToList();
+        Assert.Equal(total - 10, generator.RemainingPersonalNumbers);
+    }
+
+    [Fact]
+    public void Emails_and_usernames_stay_unique_when_a_base_ends_in_digits()
+    {
+        // The sequence number is appended after the base, so "x1" + "1" and "x" + "11"
+        // must never both appear. Bases never end in a digit, which rules that out.
+        var generator = new FakePersonGenerator(seed: 10);
+        var people = generator.Generate(5_000).ToList();
+        Assert.All(people, p => Assert.Matches(@"^.*[a-z]\d+$", p.Username));
+        Assert.All(people, p => Assert.Matches(@"^.*[a-z]\d+@example\.com$", p.Email));
     }
 
     [Theory]

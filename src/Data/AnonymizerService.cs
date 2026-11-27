@@ -1,5 +1,26 @@
 namespace DBAnonymizer
 {
+    public sealed record ConnectResult(bool Connected, string Server, string Database, IReadOnlyList<string> Tables)
+    {
+        public static ConnectResult Failed { get; } = new(false, "", "", Array.Empty<string>());
+    }
+
+    public sealed record TablePreview(string TableName, long Rows, IReadOnlyList<string> Columns);
+
+    /// <summary>What a run would do, worked out without changing anything.</summary>
+    /// <param name="Error">Set when the run cannot start at all.</param>
+    public sealed record ReplacePreview(
+        IReadOnlyList<TablePreview> Tables,
+        IReadOnlyList<SkippedEntry> Skipped,
+        IReadOnlyList<string> Warnings,
+        string? Error = null)
+    {
+        public long TotalRows => Tables.Sum(t => t.Rows);
+
+        public static ReplacePreview Failed(string error) =>
+            new(Array.Empty<TablePreview>(), Array.Empty<SkippedEntry>(), Array.Empty<string>(), error);
+    }
+
     public class AnonymizerService
     {
         private const int BulkCopyBatchSize = 10_000;
@@ -10,45 +31,115 @@ namespace DBAnonymizer
                 WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table
                 ORDER BY ORDINAL_POSITION;";
 
-        private readonly MessageService _messageService;
+        private const string TableQuery = @"SELECT CAST(t.is_memory_optimized AS bit),
+                    CAST(CASE WHEN t.temporal_type = 2 THEN 1 ELSE 0 END AS bit),
+                    t.is_tracked_by_cdc,
+                    (SELECT COUNT(*) FROM sys.triggers AS tr WHERE tr.parent_id = t.object_id AND tr.is_disabled = 0),
+                    CAST(CASE WHEN EXISTS (
+                        SELECT 1 FROM sys.security_predicates AS sp
+                        INNER JOIN sys.security_policies AS p ON p.object_id = sp.object_id
+                        WHERE p.is_enabled = 1 AND sp.target_object_id = t.object_id) THEN 1 ELSE 0 END AS bit)
+                FROM sys.tables AS t
+                INNER JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+                WHERE s.name = @schema AND t.name = @table;";
 
-        public AnonymizerService(MessageService messageService)
+        private readonly MessageService _messageService;
+        private readonly AnonymizerOptions _options;
+        private readonly RunLimiter _runLimiter;
+        private int _running;
+
+        public AnonymizerService(MessageService messageService, IOptions<AnonymizerOptions> options, RunLimiter runLimiter)
         {
             _messageService = messageService;
+            _options = options.Value;
+            _runLimiter = runLimiter;
         }
 
         /// <summary>Creates the generator for each run. Tests can replace it to get repeatable data.</summary>
         public Func<FakePersonGenerator> GeneratorFactory { get; init; } = () => new FakePersonGenerator();
 
-        public async Task<IEnumerable<string>> ConnectToDatabase(string connectionString)
+        public async Task<ConnectResult> ConnectToDatabase(string connectionString)
         {
+            if (string.IsNullOrWhiteSpace(connectionString))
+            {
+                _messageService.SendMessage("Invalid connection string");
+                return ConnectResult.Failed;
+            }
             try
             {
-                if (string.IsNullOrEmpty(connectionString))
-                {
-                    _messageService.SendMessage("Invalid connection string");
-                    return new List<string>();
-                }
                 _messageService.SendMessage("Connecting...");
                 DataTable table;
-                using (var connection = new SqlConnection(connectionString))
+                string server, database;
+                await using (var connection = await OpenAsync(connectionString, CancellationToken.None).ConfigureAwait(false))
                 {
-                    await connection.OpenAsync().ConfigureAwait(false);
-                    _messageService.SendMessage($"Connected to {connection.Database}");
+                    server = connection.DataSource;
+                    database = connection.Database;
+                    _messageService.SendMessage($"Connected to {database} on {server}");
                     table = await connection.GetSchemaAsync("Tables", restrictionValues: new string[] { null!, null!, null!, "BASE TABLE" }).ConfigureAwait(false);
                 }
-                var result = new List<string>();
+                var tables = new List<string>();
                 foreach (DataRow row in table.Rows)
                 {
-                    result.Add($"{row["TABLE_SCHEMA"]?.ToString() ?? ""}.{row["TABLE_NAME"]?.ToString() ?? ""}");
+                    tables.Add($"{row["TABLE_SCHEMA"]?.ToString() ?? ""}.{row["TABLE_NAME"]?.ToString() ?? ""}");
                 }
-                return result;
+                return new ConnectResult(true, server, database, tables);
+            }
+            catch (ConnectionRejectedException e)
+            {
+                _messageService.SendMessage(e.Message);
             }
             catch (Exception e)
             {
-                _messageService.SendMessage($"Could not connect: {e.Message}");
+                _messageService.SendMessage(ConnectionError(e));
             }
-            return new List<string>();
+            return ConnectResult.Failed;
+        }
+
+        /// <summary>
+        /// Works out what <see cref="ExecuteReplace"/> would do: the tables and row counts,
+        /// the entries that would be skipped and any warnings. Nothing is changed.
+        /// </summary>
+        public async Task<ReplacePreview> PreviewReplace(IReadOnlyList<ReplaceObject> replaceObjects, string connectionString, CancellationToken cancellationToken = default)
+        {
+            if (replaceObjects == null || replaceObjects.Count == 0)
+            {
+                return ReplacePreview.Failed("Nothing to replace!");
+            }
+            try
+            {
+                await using var connection = await OpenAsync(connectionString, cancellationToken).ConfigureAwait(false);
+                var (plans, skipped, warnings) = await LoadPlan(connection, replaceObjects, cancellationToken).ConfigureAwait(false);
+                var tables = new List<TablePreview>();
+                foreach (var plan in plans)
+                {
+                    // A timeout, so a table locked by someone else gives an error instead of an endless wait.
+                    using var command = new SqlCommand(ReplaceSqlBuilder.Count(plan), connection) { CommandTimeout = 300 };
+                    var rows = (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0L);
+                    tables.Add(new TablePreview(plan.TableName, rows, plan.Columns.Select(c => c.Column.Name).ToList()));
+                }
+
+                var allWarnings = warnings.ToList();
+                var personalNumberRows = tables.Where((_, i) => plans[i].NeedsPersonalNumbers).Sum(t => t.Rows);
+                if (personalNumberRows > FakePersonGenerator.TestPersonalNumbers.Count)
+                {
+                    allWarnings.Add($"{personalNumberRows} rows get a personal number, but there are only {FakePersonGenerator.TestPersonalNumbers.Count} test personal numbers, so some will repeat.");
+                }
+
+                var preview = new ReplacePreview(tables, skipped, allWarnings);
+                if (_options.MaxRowsPerRun > 0 && preview.TotalRows > _options.MaxRowsPerRun)
+                {
+                    return preview with { Error = RowLimitMessage(preview.TotalRows) };
+                }
+                return preview;
+            }
+            catch (ConnectionRejectedException e)
+            {
+                return ReplacePreview.Failed(e.Message);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return ReplacePreview.Failed($"Could not check the replace list: {e.Message}");
+            }
         }
 
         /// <summary>
@@ -56,28 +147,73 @@ namespace DBAnonymizer
         /// set-based UPDATE, and all tables run in a single transaction, so either every
         /// change is saved or none is.
         /// </summary>
+        /// <param name="allowSkipped">
+        /// When false (the default), nothing runs if any entry would be skipped, because
+        /// the real data in those columns would stay. Pass true once the user has seen
+        /// the skipped entries (see <see cref="PreviewReplace"/>).
+        /// </param>
         /// <returns>true if the replacements were committed, otherwise false.</returns>
-        public async Task<bool> ExecuteReplace(IReadOnlyList<ReplaceObject> replaceObjects, string connectionString, CancellationToken cancellationToken = default)
+        public async Task<bool> ExecuteReplace(IReadOnlyList<ReplaceObject> replaceObjects, string connectionString, CancellationToken cancellationToken = default, bool allowSkipped = false)
         {
             if (replaceObjects == null || replaceObjects.Count == 0)
             {
                 _messageService.SendMessage("Nothing to replace!");
                 return false;
             }
-
-            await using var connection = new SqlConnection(connectionString);
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-
-            var columnsByTable = new Dictionary<string, IReadOnlyList<ColumnInfo>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var tableName in replaceObjects.Select(x => x.TableName).Distinct(StringComparer.OrdinalIgnoreCase))
+            if (Interlocked.Exchange(ref _running, 1) == 1)
             {
-                columnsByTable[tableName] = await GetColumnInfos(connection, tableName, cancellationToken).ConfigureAwait(false);
+                _messageService.SendMessage("A run is already in progress.");
+                return false;
             }
+            try
+            {
+                if (!_runLimiter.TryEnter())
+                {
+                    _messageService.SendMessage("Too many anonymizations are running on this server right now. Try again in a minute, or run the application locally.");
+                    return false;
+                }
+                try
+                {
+                    return await ExecuteCore(replaceObjects, connectionString, allowSkipped, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _runLimiter.Exit();
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _running, 0);
+            }
+        }
 
-            var (plans, warnings) = ReplacePlanner.CreatePlans(replaceObjects, columnsByTable);
+        private async Task<bool> ExecuteCore(IReadOnlyList<ReplaceObject> replaceObjects, string connectionString, bool allowSkipped, CancellationToken cancellationToken)
+        {
+            SqlConnection connection;
+            try
+            {
+                connection = await OpenAsync(connectionString, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ConnectionRejectedException e)
+            {
+                _messageService.SendMessage(e.Message);
+                return false;
+            }
+            await using var _ = connection;
+
+            var (plans, skipped, warnings) = await LoadPlan(connection, replaceObjects, cancellationToken).ConfigureAwait(false);
+            foreach (var entry in skipped)
+            {
+                _messageService.SendMessage(entry.Message);
+            }
             foreach (var warning in warnings)
             {
                 _messageService.SendMessage(warning);
+            }
+            if (skipped.Count > 0 && !allowSkipped)
+            {
+                _messageService.SendMessage($"Nothing was changed: {skipped.Count} entries in the list can't be run, and their data would be left as it is. Fix or remove them first.");
+                return false;
             }
             if (plans.Count == 0)
             {
@@ -89,9 +225,11 @@ namespace DBAnonymizer
             await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                long totalRows = 0;
                 foreach (var plan in plans)
                 {
-                    var rows = await AnonymizeTable(connection, transaction, plan, generator, cancellationToken).ConfigureAwait(false);
+                    var rows = await AnonymizeTable(connection, transaction, plan, generator, totalRows, cancellationToken).ConfigureAwait(false);
+                    totalRows += rows;
                     _messageService.SendMessage($"Anonymized {string.Join(", ", plan.Columns.Select(c => c.Column.Name))} in {plan.TableName} ({rows} rows).");
                 }
                 await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -122,8 +260,7 @@ namespace DBAnonymizer
             _messageService.SendMessage("Connecting...");
             try
             {
-                await using var connection = new SqlConnection(connectionString);
-                await connection.OpenAsync().ConfigureAwait(false);
+                await using var connection = await OpenAsync(connectionString, CancellationToken.None).ConfigureAwait(false);
                 _messageService.SendMessage($"Fetching columns for table {selectedTable}");
                 return await GetColumnInfos(connection, selectedTable, CancellationToken.None).ConfigureAwait(false);
             }
@@ -140,9 +277,8 @@ namespace DBAnonymizer
             var before = "";
             var table = SqlHelper.QuoteTableName(selectedTable);
             var column = SqlHelper.QuoteName(selectedColumn);
-            await using var connection = new SqlConnection(connectionString);
+            await using var connection = await OpenAsync(connectionString, CancellationToken.None).ConfigureAwait(false);
             using var command = new SqlCommand($"SELECT TOP 1 {column} FROM {table} WHERE {column} IS NOT NULL AND CAST({column} AS nvarchar(max)) <> ''", connection);
-            await connection.OpenAsync().ConfigureAwait(false);
             using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
             if (await reader.ReadAsync().ConfigureAwait(false))
             {
@@ -174,7 +310,7 @@ namespace DBAnonymizer
             return table;
         }
 
-        private async Task<long> AnonymizeTable(SqlConnection connection, SqlTransaction transaction, TablePlan plan, FakePersonGenerator generator, CancellationToken cancellationToken)
+        private async Task<long> AnonymizeTable(SqlConnection connection, SqlTransaction transaction, TablePlan plan, FakePersonGenerator generator, long rowsBefore, CancellationToken cancellationToken)
         {
             long rowCount;
             using (var countCommand = CreateCommand(connection, transaction, ReplaceSqlBuilder.LockAndCount(plan)))
@@ -185,10 +321,15 @@ namespace DBAnonymizer
             {
                 return 0;
             }
-
-            if (rowCount > FakePersonGenerator.TestPersonalNumbers.Count && plan.FakeColumns.Any(c => c.ReplaceType == ReplaceTypes.PersonalNumber))
+            if (_options.MaxRowsPerRun > 0 && rowsBefore + rowCount > _options.MaxRowsPerRun)
             {
-                _messageService.SendMessage($"{plan.TableName} has more rows than there are test personal numbers ({FakePersonGenerator.TestPersonalNumbers.Count}), so some personal numbers will repeat.");
+                throw new InvalidOperationException(RowLimitMessage(rowsBefore + rowCount));
+            }
+
+            var needsPersonalNumbers = plan.NeedsPersonalNumbers;
+            if (needsPersonalNumbers && rowCount > generator.RemainingPersonalNumbers)
+            {
+                _messageService.SendMessage($"{plan.TableName} needs {rowCount} personal numbers, but only {generator.RemainingPersonalNumbers} unused test personal numbers are left, so some will repeat.");
             }
             _messageService.SendMessage($"Generating {rowCount} values for {plan.TableName}...");
             await ExecuteNonQuery(connection, transaction, ReplaceSqlBuilder.DropFakeTable() + ReplaceSqlBuilder.CreateFakeTable(plan), cancellationToken).ConfigureAwait(false);
@@ -199,7 +340,7 @@ namespace DBAnonymizer
             })
             {
                 long nextRowNumber = 1;
-                foreach (var chunk in generator.Generate(rowCount).Chunk(BulkCopyBatchSize))
+                foreach (var chunk in generator.Generate(rowCount, needsPersonalNumbers).Chunk(BulkCopyBatchSize))
                 {
                     using var rows = CreateFakeRows(plan, chunk, nextRowNumber);
                     await bulkCopy.WriteToServerAsync(rows, cancellationToken).ConfigureAwait(false);
@@ -211,6 +352,73 @@ namespace DBAnonymizer
             await ExecuteNonQuery(connection, transaction, ReplaceSqlBuilder.BuildUpdate(plan), cancellationToken).ConfigureAwait(false);
             await ExecuteNonQuery(connection, transaction, ReplaceSqlBuilder.DropFakeTable(), cancellationToken).ConfigureAwait(false);
             return rowCount;
+        }
+
+        private string RowLimitMessage(long rows) =>
+            $"The run covers {rows} rows, but this server allows at most {_options.MaxRowsPerRun} rows per run. Run the application locally for larger databases.";
+
+        /// <summary>Checks the connection string against the connection rules, then opens it.</summary>
+        private async Task<SqlConnection> OpenAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            var prepared = await ConnectionGuard.PrepareAsync(connectionString, _options, cancellationToken).ConfigureAwait(false);
+            var connection = new SqlConnection(prepared);
+            try
+            {
+                await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                return connection;
+            }
+            catch
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// On a restricted (public) server, connection errors are kept generic, so the app
+        /// can't be used to find out which hosts and ports exist.
+        /// </summary>
+        private string ConnectionError(Exception e)
+        {
+            if (!_options.RestrictConnections || e is SqlException { Number: 18456 or 18487 or 18488 or 4060 or 4064 })
+            {
+                return $"Could not connect: {e.Message}";
+            }
+            return "Could not connect. Check the server name and connection string, and that the server accepts connections from the internet.";
+        }
+
+        private static async Task<ReplacePlanResult> LoadPlan(SqlConnection connection, IReadOnlyList<ReplaceObject> replaceObjects, CancellationToken cancellationToken)
+        {
+            var schemaByTable = new Dictionary<string, TableSchema>(StringComparer.Ordinal);
+            foreach (var tableName in replaceObjects.Select(x => x.TableName).Distinct(StringComparer.Ordinal))
+            {
+                schemaByTable[tableName] = await GetTableSchema(connection, tableName, cancellationToken).ConfigureAwait(false);
+            }
+            return ReplacePlanner.CreatePlans(replaceObjects, schemaByTable);
+        }
+
+        private static async Task<TableSchema> GetTableSchema(SqlConnection connection, string tableName, CancellationToken cancellationToken)
+        {
+            var (schema, table) = SqlHelper.SplitTableName(tableName);
+            using var command = new SqlCommand(TableQuery, connection);
+            command.Parameters.AddWithValue("@schema", schema);
+            command.Parameters.AddWithValue("@table", table);
+            bool memoryOptimized, temporal, cdc, rowLevelSecurity;
+            int triggers;
+            using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    return TableSchema.NotFound;
+                }
+                memoryOptimized = reader.GetBoolean(0);
+                temporal = reader.GetBoolean(1);
+                cdc = reader.GetBoolean(2);
+                triggers = reader.GetInt32(3);
+                rowLevelSecurity = reader.GetBoolean(4);
+            }
+            var columns = await GetColumnInfos(connection, tableName, cancellationToken).ConfigureAwait(false);
+            return new TableSchema(columns, rowLevelSecurity, memoryOptimized, temporal, cdc, triggers);
         }
 
         private static async Task<IReadOnlyList<ColumnInfo>> GetColumnInfos(SqlConnection connection, string tableName, CancellationToken cancellationToken)

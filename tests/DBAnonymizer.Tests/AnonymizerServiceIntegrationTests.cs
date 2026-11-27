@@ -19,8 +19,22 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             }
             return Task.CompletedTask;
         };
-        _service = new AnonymizerService(messageService) { GeneratorFactory = () => new FakePersonGenerator(seed: 123) };
+        _messageService = messageService;
+        _service = CreateService(messageService);
     }
+
+    private readonly MessageService _messageService;
+
+    private static AnonymizerService CreateService(MessageService messageService, AnonymizerOptions? options = null, RunLimiter? limiter = null)
+    {
+        var wrapped = Microsoft.Extensions.Options.Options.Create(options ?? new AnonymizerOptions());
+        return new AnonymizerService(messageService, wrapped, limiter ?? new RunLimiter(wrapped))
+        {
+            GeneratorFactory = () => new FakePersonGenerator(seed: 123)
+        };
+    }
+
+    private string Messages => string.Join("\n", _messages);
 
     private static string UniqueTable(string prefix) => $"{prefix}_{Guid.NewGuid():N}"[..30];
 
@@ -152,7 +166,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
     }
 
     [Fact]
-    public async Task Skips_columns_that_are_not_text_and_runs_the_rest()
+    public async Task Skipped_entries_stop_the_run_unless_allowed()
     {
         _db.SkipIfUnavailable();
         var table = UniqueTable("Mixed");
@@ -160,12 +174,17 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Age int NOT NULL, Name nvarchar(50) NOT NULL);
             INSERT INTO dbo.[{table}] VALUES (1, 42, N'ORIGINAL');
             """);
-
-        Assert.True(await _service.ExecuteReplace(new[]
+        var list = new[]
         {
             Replace(table, "Age", ReplaceTypes.FirstName),
             Replace(table, "Name", ReplaceTypes.FirstName)
-        }, _db.ConnectionString, TestContext.Current.CancellationToken));
+        };
+
+        Assert.False(await _service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken));
+        Assert.Equal("ORIGINAL", (await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]")).Single()[0]);
+        Assert.Contains(_messages, m => m.StartsWith("Nothing was changed"));
+
+        Assert.True(await _service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken, allowSkipped: true));
 
         var row = (await _db.QueryAsync($"SELECT Age, Name FROM dbo.[{table}]")).Single();
         Assert.Equal(42, row[0]);
@@ -248,11 +267,181 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             messages.Add(e.Message);
             return Task.CompletedTask;
         };
-        var service = new AnonymizerService(messageService);
+        var service = CreateService(messageService);
 
         Assert.False(await service.ExecuteReplace(new[] { Replace(table, "Name", ReplaceTypes.FirstName) }, _db.ConnectionString, cancellation.Token));
         Assert.Contains("Cancelled, all changes were rolled back.", messages);
         Assert.Equal("ORIGINAL", (await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]")).Single()[0]);
+    }
+
+    [Fact]
+    public async Task Tables_that_differ_only_in_case_are_both_anonymized_in_a_case_sensitive_database()
+    {
+        _db.SkipIfUnavailable();
+        var connectionString = await _db.CreateDatabaseAsync("Latin1_General_CS_AS");
+        await _db.ExecuteInAsync(connectionString, """
+            CREATE TABLE dbo.Users (Id int PRIMARY KEY, Email nvarchar(100) NOT NULL, email nvarchar(100) NOT NULL);
+            CREATE TABLE dbo.users (Id int PRIMARY KEY, Email nvarchar(100) NOT NULL);
+            INSERT INTO dbo.Users VALUES (1, N'real1@real.se', N'real2@real.se');
+            INSERT INTO dbo.users VALUES (1, N'real3@real.se');
+            """);
+
+        Assert.True(await _service.ExecuteReplace(new[]
+        {
+            new ReplaceObject { TableName = "dbo.Users", ColumnName = "Email", ReplaceType = ReplaceTypes.Email },
+            new ReplaceObject { TableName = "dbo.Users", ColumnName = "email", ReplaceType = ReplaceTypes.Email },
+            new ReplaceObject { TableName = "dbo.users", ColumnName = "Email", ReplaceType = ReplaceTypes.Email }
+        }, connectionString, TestContext.Current.CancellationToken), Messages);
+
+        var upper = (await _db.QueryInAsync(connectionString, "SELECT Email, email FROM dbo.Users")).Single();
+        var lower = (await _db.QueryInAsync(connectionString, "SELECT Email FROM dbo.users")).Single();
+        Assert.All(new[] { upper[0], upper[1], lower[0] }, v => Assert.EndsWith("@example.com", (string)v!));
+    }
+
+    [Fact]
+    public async Task Tables_with_row_level_security_are_skipped()
+    {
+        _db.SkipIfUnavailable();
+        var table = UniqueTable("Rls");
+        await _db.ExecuteAsync($"""
+            CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+            INSERT INTO dbo.[{table}] VALUES (1, N'ORIGINAL'), (2, N'ORIGINAL');
+            """);
+        await _db.ExecuteAsync($"CREATE FUNCTION dbo.[fn_{table}](@Id int) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @Id = 1;");
+        await _db.ExecuteAsync($"CREATE SECURITY POLICY [p_{table}] ADD FILTER PREDICATE dbo.[fn_{table}](Id) ON dbo.[{table}] WITH (STATE = ON);");
+
+        var list = new[] { Replace(table, "Name", ReplaceTypes.FirstName) };
+        var preview = await _service.PreviewReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken);
+        Assert.Contains("row-level security", preview.Skipped.Single().Reason);
+
+        Assert.False(await _service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken, allowSkipped: true));
+        await _db.ExecuteAsync($"ALTER SECURITY POLICY [p_{table}] WITH (STATE = OFF);");
+        Assert.All(await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]"), r => Assert.Equal("ORIGINAL", r[0]));
+    }
+
+    [Fact]
+    public async Task Tables_without_personal_numbers_do_not_use_up_the_test_numbers()
+    {
+        _db.SkipIfUnavailable();
+        var big = UniqueTable("Big");
+        var pnr = UniqueTable("Pnr");
+        // Leaves 500 unused numbers, so a run that wasted numbers on this table would
+        // have to reuse some for the 2000 rows that need them.
+        var bigRows = FakePersonGenerator.TestPersonalNumbers.Count - 500;
+        await _db.ExecuteAsync($"""
+            CREATE TABLE dbo.[{big}] (Id int IDENTITY PRIMARY KEY, Email nvarchar(100) NOT NULL);
+            INSERT INTO dbo.[{big}] (Email) SELECT TOP ({bigRows}) N'real@real.se' FROM sys.all_objects a CROSS JOIN sys.all_objects b;
+            CREATE TABLE dbo.[{pnr}] (Id int IDENTITY PRIMARY KEY, Pnr char(13) NOT NULL);
+            INSERT INTO dbo.[{pnr}] (Pnr) SELECT TOP (2000) CONCAT('1980', RIGHT(CONCAT('0000', ROW_NUMBER() OVER (ORDER BY (SELECT NULL))), 4), '-0000') FROM sys.all_objects;
+            CREATE UNIQUE INDEX UX_Pnr ON dbo.[{pnr}] (Pnr);
+            """);
+
+        Assert.True(await _service.ExecuteReplace(new[]
+        {
+            Replace(big, "Email", ReplaceTypes.Email),
+            Replace(pnr, "Pnr", ReplaceTypes.PersonalNumber)
+        }, _db.ConnectionString, TestContext.Current.CancellationToken), Messages);
+        Assert.DoesNotContain(_messages, m => m.Contains("repeat"));
+    }
+
+    [Fact]
+    public async Task Preview_reports_rows_skipped_entries_and_warnings_without_changing_anything()
+    {
+        _db.SkipIfUnavailable();
+        var table = UniqueTable("Preview");
+        await _db.ExecuteAsync($"""
+            CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL, Age int NOT NULL,
+                ValidFrom datetime2 GENERATED ALWAYS AS ROW START NOT NULL, ValidTo datetime2 GENERATED ALWAYS AS ROW END NOT NULL,
+                PERIOD FOR SYSTEM_TIME (ValidFrom, ValidTo))
+                WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.[{table}_h]));
+            INSERT INTO dbo.[{table}] (Id, Name, Age) VALUES (1, N'ORIGINAL', 1), (2, N'ORIGINAL', 2);
+            """);
+        await _db.ExecuteAsync($"CREATE TRIGGER dbo.[tr_{table}] ON dbo.[{table}] AFTER UPDATE AS SET NOCOUNT ON;");
+
+        var preview = await _service.PreviewReplace(new[]
+        {
+            Replace(table, "Name", ReplaceTypes.FirstName),
+            Replace(table, "Age", ReplaceTypes.FirstName)
+        }, _db.ConnectionString, TestContext.Current.CancellationToken);
+
+        Assert.Null(preview.Error);
+        var tablePreview = preview.Tables.Single();
+        Assert.Equal(2, tablePreview.Rows);
+        Assert.Equal(new[] { "Name" }, tablePreview.Columns);
+        Assert.Equal("Age", preview.Skipped.Single().Entry.ColumnName);
+        Assert.Contains(preview.Warnings, w => w.Contains("history table"));
+        Assert.Contains(preview.Warnings, w => w.Contains("1 enabled trigger(s)"));
+        Assert.All(await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]"), r => Assert.Equal("ORIGINAL", r[0]));
+    }
+
+    [Fact]
+    public async Task Runs_over_the_row_limit_are_refused()
+    {
+        _db.SkipIfUnavailable();
+        var table = UniqueTable("Limit");
+        await _db.ExecuteAsync($"""
+            CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+            INSERT INTO dbo.[{table}] VALUES (1, N'ORIGINAL'), (2, N'ORIGINAL'), (3, N'ORIGINAL');
+            """);
+        var service = CreateService(_messageService, new AnonymizerOptions { MaxRowsPerRun = 2 });
+        var list = new[] { Replace(table, "Name", ReplaceTypes.FirstName) };
+
+        var preview = await service.PreviewReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken);
+        Assert.Contains("at most 2 rows", preview.Error);
+
+        Assert.False(await service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken));
+        Assert.All(await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]"), r => Assert.Equal("ORIGINAL", r[0]));
+        Assert.Contains(_messages, m => m.Contains("at most 2 rows"));
+    }
+
+    [Fact]
+    public async Task Runs_wait_for_a_free_slot_on_the_server()
+    {
+        _db.SkipIfUnavailable();
+        var table = UniqueTable("Slots");
+        await _db.ExecuteAsync($"""
+            CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+            INSERT INTO dbo.[{table}] VALUES (1, N'ORIGINAL');
+            """);
+        var options = new AnonymizerOptions { MaxConcurrentRuns = 1 };
+        using var limiter = new RunLimiter(Microsoft.Extensions.Options.Options.Create(options));
+        var service = CreateService(_messageService, options, limiter);
+        var list = new[] { Replace(table, "Name", ReplaceTypes.FirstName) };
+
+        Assert.True(limiter.TryEnter());
+        Assert.False(await service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken));
+        Assert.Contains(_messages, m => m.StartsWith("Too many anonymizations"));
+
+        limiter.Exit();
+        Assert.True(await service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken), Messages);
+    }
+
+    [Fact]
+    public async Task Restricted_servers_refuse_local_connections()
+    {
+        _db.SkipIfUnavailable();
+        var service = CreateService(_messageService, new AnonymizerOptions { RestrictConnections = true });
+
+        var result = await service.ConnectToDatabase(_db.ConnectionString);
+
+        Assert.False(result.Connected);
+        Assert.Contains(_messages, m => m.Contains("not allowed"));
+        Assert.False(await service.ExecuteReplace(new[] { Replace("x", "y", ReplaceTypes.Email) }, _db.ConnectionString, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Connect_reports_server_and_database()
+    {
+        _db.SkipIfUnavailable();
+        var table = UniqueTable("Connect");
+        await _db.ExecuteAsync($"CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY);");
+
+        var result = await _service.ConnectToDatabase(_db.ConnectionString);
+
+        Assert.True(result.Connected);
+        Assert.Equal(new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(_db.ConnectionString).InitialCatalog, result.Database);
+        Assert.False(string.IsNullOrEmpty(result.Server));
+        Assert.Contains($"dbo.{table}", result.Tables);
     }
 
     [Fact]
