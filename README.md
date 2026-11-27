@@ -236,7 +236,7 @@ Check these before running against your database:
 
 ### Prerequisites
 
-- [.NET 6 SDK](https://dotnet.microsoft.com/download/dotnet/6.0) (version `6.0.300` or a later 6.0 feature band, see `global.json`)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (version `10.0.100` or a later 10.0 feature band, see `global.json`)
 - Optional: Visual Studio 2022, VS Code or Rider
 
 ### Run
@@ -247,7 +247,7 @@ cd dbanonymizer
 dotnet run --project src/DBAnonymizer.csproj
 ```
 
-Then open **https://localhost:5001** (or http://localhost:5000) in your browser.
+Then open **https://localhost:5001** (or http://localhost:5000) in your browser. `dotnet run` uses the *DBAnonymizer* launch profile, which sets `ASPNETCORE_ENVIRONMENT=Development`.
 
 You can also open `src/DBAnonymizer.sln` in Visual Studio and press **F5**. Both the *DBAnonymizer* and *IIS Express* launch profiles are configured in `src/Properties/launchSettings.json`.
 
@@ -296,13 +296,15 @@ src/
 └── wwwroot/                     # Bootstrap, icons, CSS, JS
 ```
 
-**Tech stack:** ASP.NET Core 6, Blazor Server, Bootstrap 4, Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), Microsoft.Data.SqlClient.
+**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4, Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), Microsoft.Data.SqlClient.
 
 ---
 
 ## Deployment
 
-Every push to `main` runs the GitHub Actions workflow [`.github/workflows/main_anonymizer.yml`](.github/workflows/main_anonymizer.yml). It builds and publishes the app with .NET 6 and deploys it to the Azure Web App `anonymizer` (production slot) using a publish profile stored as a repository secret. You can also start it manually with *workflow_dispatch*.
+Every push to `main` runs the GitHub Actions workflow [`.github/workflows/main_anonymizer.yml`](.github/workflows/main_anonymizer.yml). It builds and publishes the app with .NET 10 and deploys it to the Azure Web App `anonymizer` (production slot) using a publish profile stored as a repository secret. You can also start it manually with *workflow_dispatch*.
+
+The app is published framework-dependent, so the Azure Web App's runtime stack must be set to **.NET 10** (Azure portal → the web app → *Configuration* → *General settings* → *Stack settings*).
 
 ---
 

@@ -6,6 +6,7 @@ global using System.Collections.Generic;
 global using System.Net.Http;
 global using System.Threading.Tasks;
 global using System.Text.Json;
+global using System.Globalization;
 global //From https://stackoverflow.com/questions/59097784/system-text-json-deserialize-json-with-automatic-casting
 
 using System.Text.Json.Serialization;

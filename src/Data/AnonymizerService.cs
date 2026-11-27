@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace DBAnonymizer
 {
     public class AnonymizerService

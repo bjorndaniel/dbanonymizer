@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net6.0</TargetFramework>
-    <nullable>enable</nullable>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <ItemGroup>
@@ -12,14 +12,13 @@
     <None Remove="published\**" />
   </ItemGroup>
 <ItemGroup>
-  <PackageReference Include="Blazored.LocalStorage" Version="4.2.0" />
-  <PackageReference Include="Blazored.Modal" Version="6.0.1" />
-  <PackageReference Include="BlazorPro.BlazorSize" Version="6.1.2" />
-  <PackageReference Include="GlobalUsingsAnalyzer" Version="1.0.1">
+  <PackageReference Include="Blazored.LocalStorage" Version="4.5.0" />
+  <PackageReference Include="Blazored.Modal" Version="7.3.1" />
+  <PackageReference Include="BlazorPro.BlazorSize" Version="9.0.0" />
+  <PackageReference Include="GlobalUsingsAnalyzer" Version="1.4.0">
     <PrivateAssets>all</PrivateAssets>
     <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
   </PackageReference>
-    <PackageReference Include="System.Text.Json" Version="6.0.5" />
-    <PackageReference Include="Microsoft.Data.SqlClient" Version="4.1.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
 </ItemGroup>
 </Project>
