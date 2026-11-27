@@ -1,0 +1,7 @@
+{"test":"dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.ProtectionCheckTests --filter-class DBAnonymizer.Tests.ProtectionsWarningTests --filter-class DBAnonymizer.Tests.ConnectionGuardTests",
+"breaks":[
+{"id":"B1","description":"runs <=0 to <=1","file":"src/Data/ProtectionCheck.cs","find":"MaxConcurrentRuns <= 0","replace":"MaxConcurrentRuns <= 1"},
+{"id":"B2","description":"rows <=0 to <=1","file":"src/Data/ProtectionCheck.cs","find":"MaxRowsPerRun <= 0","replace":"MaxRowsPerRun <= 1"},
+{"id":"B3","description":"env mapping","file":"src/Components/ProtectionsWarning.razor","find":"Environment.IsDevelopment()","replace":"!Environment.IsProduction()"},
+{"id":"B4","description":"banner after body","file":"src/Shared/MainLayout.razor","find":"<ProtectionsWarning />\n        @Body","replace":"@Body\n        <ProtectionsWarning />"}
+]}

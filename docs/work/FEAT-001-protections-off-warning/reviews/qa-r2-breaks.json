@@ -1,0 +1,8 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.ProtectionCheckTests --filter-class DBAnonymizer.Tests.ProtectionsWarningTests --filter-class DBAnonymizer.Tests.ConnectionGuardTests",
+  "breaks": [
+   {"id":"B2","description":"r1 survivor, AC1 runs boundary: a limit of 1 counts as off","file":"src/Data/ProtectionCheck.cs","find":"options.MaxConcurrentRuns <= 0","replace":"options.MaxConcurrentRuns <= 1"},
+   {"id":"B3","description":"r1 survivor, AC1 rows boundary: a limit of 1 counts as off","file":"src/Data/ProtectionCheck.cs","find":"options.MaxRowsPerRun <= 0","replace":"options.MaxRowsPerRun <= 1"},
+   {"id":"B4","description":"r1 survivor, AC1 outside Development: Staging hidden","file":"src/Components/ProtectionsWarning.razor","find":"Environment.IsDevelopment()","replace":"!Environment.IsProduction()"},
+   {"id":"B8","description":"r1 survivor, step 3: banner below the page body","file":"src/Shared/MainLayout.razor","find":"<ProtectionsWarning />\r\n        @Body","replace":"@Body\r\n        <ProtectionsWarning />"},
+   {"id":"B11","description":"changed function: Development early return falls through to the checks","file":"src/Data/ProtectionCheck.cs","find":"        if (isDevelopment)\r\n        {\r\n            return disabled;\r\n        }\r\n","replace":""}
+  ]}

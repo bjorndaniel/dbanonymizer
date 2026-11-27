@@ -1,0 +1,21 @@
+@inject IOptions<AnonymizerOptions> Options
+@inject IHostEnvironment Environment
+@if (_disabled.Count > 0)
+{
+    <div class="alert alert-warning protections-warning mb-2">
+        <span class="oi oi-warning" aria-hidden="true"></span> <strong>Protections are off on this server.</strong>
+        <ul class="mb-1">
+            @foreach (var protection in _disabled)
+            {
+                <li><strong>@protection.Setting</strong>: @protection.Effect.</li>
+            }
+        </ul>
+        That is fine on a server only you can reach. On a public server, turn them on in the Anonymizer settings (see Settings in the README).
+    </div>
+}
+@code {
+    private IReadOnlyList<DisabledProtection> _disabled = [];
+
+    protected override void OnInitialized() =>
+        _disabled = ProtectionCheck.GetDisabledProtections(Options.Value, Environment.IsDevelopment());
+}

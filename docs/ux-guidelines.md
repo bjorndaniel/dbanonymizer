@@ -32,6 +32,7 @@ Developers and DBAs copy a production SQL Server database to a test or developme
 | UX13 | Icons are open-iconic (`oi oi-*`) only. No other icon set is added. | code |
 | UX14 | Existing state classes: `.row-selected` for the selected list row, `.column-not-text` (dimmed) for items that can't be used, `.text-muted-app` and `.column-type` for secondary text, `.text-warning` for a caution next to its cause. Dimming always comes with text or a `title` that gives the reason (see UX34). | code (`site.css`, `Index.razor:137-140`) |
 | UX15 | Long work uses the existing loader (`loader.css`, shown with `ShowLoading`) together with step messages (UX25). No second spinner style. | code |
+| UX16 | A warning about server state that affects everyone (not one action) is a Bootstrap `alert alert-warning` at the top of the layout, with an `oi-warning` icon (`aria-hidden`), a bold first sentence and what to do. It is not dismissible, and is used only for configuration problems. | FEAT-001 |
 
 ## Components and patterns
 | ID | Guideline | Source |
@@ -94,3 +95,4 @@ Gaps in the existing UI against these guidelines, accepted for now and to be fix
 ## Revisions
 - 2026-11-27 CHORE-004: first draft from the code, the README, D1 and the default rules.
 - 2026-11-27 CHORE-004: revised with the user's answers. Dark only confirmed (D2, UX10). The existing gaps moved to Known issues, to be fixed in a later item, and the minimum supported width set to 1280px (D3, UX30, UX50, UX51).
+- 2026-11-27 FEAT-001: added UX16, the page-level warning banner.

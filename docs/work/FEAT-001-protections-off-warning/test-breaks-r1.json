@@ -1,0 +1,8 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests",
+  "breaks": [
+   {"id":"B1","description":"AC1 invert restrict","file":"src/Data/ProtectionCheck.cs","find":"if (!options.RestrictConnections)","replace":"if (options.RestrictConnections)"},
+   {"id":"B2","description":"AC1 dev still warns","file":"src/Data/ProtectionCheck.cs","find":"if (isDevelopment)","replace":"if (!isDevelopment && false)"},
+   {"id":"B3","description":"rows boundary","file":"src/Data/ProtectionCheck.cs","find":"options.MaxRowsPerRun <= 0","replace":"options.MaxRowsPerRun < 0"},
+   {"id":"B4","description":"AC3 allow SP again","file":"src/Data/ConnectionGuard.cs","find":"if (builder.Authentication == SqlAuthenticationMethod.ActiveDirectoryServicePrincipal)","replace":"if (false)"},
+   {"id":"B5","description":"AC2 layout drops warning","file":"src/Shared/MainLayout.razor","find":"<ProtectionsWarning />","replace":""}
+  ]}

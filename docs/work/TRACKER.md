@@ -9,6 +9,7 @@
 
 | ID | Name | Type | Size | Status | Branch | Opened | Updated | Cost |
 |----|------|------|------|--------|--------|--------|---------|------|
+| FEAT-001 | Warning when hosted protections are off | FEAT | M | done | devagents/FEAT-001-protections-off-warning | 2026-11-27 | 2026-11-27 | $7.57 |
 | CHORE-001 | Architecture document | CHORE | S | done | devagents/CHORE-001-architecture | 2026-11-27 | 2026-11-27 | $0.18 |
 | CHORE-002 | Coding guidelines | CHORE | S | done | devagents/CHORE-002-coding-guidelines | 2026-11-27 | 2026-11-27 | $1.39 |
 | CHORE-003 | Security model | CHORE | S | done | devagents/CHORE-003-security-model | 2026-11-27 | 2026-11-27 | $0.79 |

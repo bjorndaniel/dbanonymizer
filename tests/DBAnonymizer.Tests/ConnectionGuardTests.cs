@@ -36,6 +36,8 @@ public class ConnectionGuardTests
     [InlineData("Server=8.8.8.8;Integrated Security=true", "Integrated Security")]
     [InlineData("Server=8.8.8.8;Authentication=Active Directory Default", "not allowed")]
     [InlineData("Server=8.8.8.8;Authentication=Active Directory Managed Identity", "not allowed")]
+    [InlineData("Server=sql.example.invalid;Authentication=ActiveDirectoryServicePrincipal;User ID=app-id;Password=secret", "not allowed")]
+    [InlineData("Server=sql.example.invalid;Authentication=Active Directory Service Principal;User ID=app-id;Password=secret", "not allowed")]
     [InlineData("Server=8.8.8.8;Password=x", "user name")]
     [InlineData("Server=8.8.8.8;User ID=sa;Password=x;AttachDBFilename=C:\\x.mdf", "AttachDBFilename")]
     [InlineData("Server=8.8.8.8;User ID=sa;Password=x;Failover Partner=10.0.0.1", "Failover Partner")]
@@ -48,6 +50,15 @@ public class ConnectionGuardTests
     }
 
     [Fact]
+    public async Task Service_principal_rejection_does_not_suggest_running_locally()
+    {
+        var e = await Assert.ThrowsAsync<ConnectionRejectedException>(
+            () => Prepare("Server=sql.example.invalid;Authentication=ActiveDirectoryServicePrincipal;User ID=app-id;Password=secret"));
+        Assert.Contains("Use a SQL login.", e.Message);
+        Assert.DoesNotContain("Run the application locally", e.Message);
+    }
+
+    [Fact]
     public async Task Caps_the_connect_timeout()
     {
         var prepared = await Prepare("Server=8.8.8.8;User ID=sa;Password=x;Connect Timeout=600");
@@ -57,6 +68,7 @@ public class ConnectionGuardTests
     [Theory]
     [InlineData("Server=(localdb)\\MSSQLLocalDB;Integrated Security=true")]
     [InlineData("Server=10.0.0.5;Integrated Security=true")]
+    [InlineData("Server=10.0.0.5;Authentication=ActiveDirectoryServicePrincipal;User ID=app-id;Password=secret")]
     public async Task Allows_everything_when_not_restricted(string connectionString)
     {
         await Prepare(connectionString, Open);
