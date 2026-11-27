@@ -372,7 +372,7 @@
             return;
         }
         var connectionString = ConnectionString;
-        var result = await Service.ConnectToDatabase(connectionString);
+        var result = await Service.ConnectToDatabaseAsync(connectionString);
         ConnectedConnectionString = result.Connected ? connectionString : "";
         ConnectedServer = result.Server;
         ConnectedDatabase = result.Database;
@@ -388,7 +388,7 @@
     {
         SelectedTable = tableName;
         ClearSelectedColumn();
-        AllColumnNames = (await Service.GetColumns(tableName, ConnectedConnectionString)).ToList();
+        AllColumnNames = (await Service.GetColumnsAsync(tableName, ConnectedConnectionString)).ToList();
         ColumnNames = ApplyFilter(AllColumnNames, ColumnFilter);
     }
 
@@ -422,7 +422,7 @@
     {
         try
         {
-            var (before, after) = await Service.ShowExample(SelectedReplaceType, SelectedColumn, SelectedTable, ConnectedConnectionString);
+            var (before, after) = await Service.ShowExampleAsync(SelectedReplaceType, SelectedColumn, SelectedTable, ConnectedConnectionString);
             BeforeAnonymize = before;
             AfterAnonymize = after;
         }
@@ -474,7 +474,7 @@
             var connectionString = ConnectedConnectionString;
             var database = ConnectedDatabase;
             MessageService.SendMessage("Checking the replace list...");
-            var preview = await Service.PreviewReplace(ReplaceObjects, connectionString, _cancellation.Token);
+            var preview = await Service.PreviewReplaceAsync(ReplaceObjects, connectionString, _cancellation.Token);
             if (preview.Error != null)
             {
                 MessageService.SendMessage(preview.Error);
@@ -511,7 +511,7 @@
 
             ShowLoading = true;
             await InvokeAsync(StateHasChanged);
-            var succeeded = await Service.ExecuteReplace(ReplaceObjects, connectionString, _cancellation.Token, allowSkipped: true);
+            var succeeded = await Service.ExecuteReplaceAsync(ReplaceObjects, connectionString, _cancellation.Token, allowSkipped: true);
             if (succeeded)
             {
                 // Keep the entries that were skipped, so they can be fixed and run again.

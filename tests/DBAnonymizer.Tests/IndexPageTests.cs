@@ -96,6 +96,32 @@ public sealed class IndexPageTests : IClassFixture<SqlServerFixture>, IDisposabl
     }
 
     [Fact]
+    public async Task Example_button_shows_the_value_of_the_selected_column()
+    {
+        _db.SkipIfUnavailable();
+        var table = $"Ui_{Guid.NewGuid():N}"[..30];
+        await _db.ExecuteAsync($"""
+            CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+            INSERT INTO dbo.[{table}] VALUES (1, N'EXAMPLEVALUE');
+            """);
+        var page = _context.Render<Index>();
+        await page.Find("#connectionString").ChangeAsync(new() { Value = _db.ConnectionString });
+        await Button(page, "Connect").ClickAsync(new());
+        page.WaitForAssertion(() => RowButton(page, text => text == $"dbo.{table}"), TimeSpan.FromSeconds(30));
+        await RowButton(page, text => text == $"dbo.{table}").ClickAsync(new());
+        page.WaitForAssertion(() => RowButton(page, text => text.StartsWith("Name ")), TimeSpan.FromSeconds(30));
+        await RowButton(page, text => text.StartsWith("Name ")).ClickAsync(new());
+        await page.FindAll("a.dropdown-item").First(a => a.TextContent.Trim().StartsWith(ReplaceTypes.FirstName)).ClickAsync(new());
+
+        await page.Find("button.btn-primary.w-100").ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Equal("EXAMPLEVALUE", BeforeValue(page)), TimeSpan.FromSeconds(30));
+    }
+
+    private static string BeforeValue(IRenderedComponent<Index> page) =>
+        page.FindAll("label").Single(l => l.TextContent.Trim() == "Before:").ParentElement!.QuerySelector("h5")!.TextContent.Trim();
+
+    [Fact]
     public async Task Only_buttons_and_links_have_click_handlers()
     {
         _db.SkipIfUnavailable();

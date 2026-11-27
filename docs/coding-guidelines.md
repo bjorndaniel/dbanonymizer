@@ -6,8 +6,8 @@
 | Language | Tool | Config | Check command (read-only) |
 |----------|------|--------|---------------------------|
 | C#, Razor | .NET 10 SDK compiler, nullable reference types, default SDK analyzers | `src/DBAnonymizer.csproj`, `tests/DBAnonymizer.Tests/DBAnonymizer.Tests.csproj` (`<Nullable>enable</Nullable>`), `global.json` | `dotnet build src/DBAnonymizer.sln` (solution includes the tests) |
-| C#, Razor | `dotnet format` (whitespace and style from `.editorconfig`) | `src/.editorconfig` (moves to the repository root with `root = true`, `[*]` and `csharp_style_namespace_declarations = file_scoped` in a later item, D1) | `dotnet format src/DBAnonymizer.sln --verify-no-changes` |
-| C#, Razor | IDE only, `suggestion` level, never fails the build: `_camelCase` private fields, expression-bodied methods and properties, GlobalUsingsAnalyzer (usings into `GlobalUsings.cs`) | `src/.editorconfig`, `src/DBAnonymizer.csproj` | none (IDE) |
+| C#, Razor | `dotnet format` (whitespace and style from `.editorconfig`) | `.editorconfig` at the repository root (`root = true`, `[*]` 4-space indent and final newline, file-scoped namespaces) | `dotnet format src/DBAnonymizer.sln --verify-no-changes` |
+| C#, Razor | Code style enforced in the build (`EnforceCodeStyleInBuild`): naming rules, with `IDE1006` at `error`, so the `Async` suffix and `_camelCase` private instance fields fail the build; file-scoped namespaces (`IDE0161`) are a build warning, counted by CG80. IDE only, `suggestion` level: expression-bodied methods and properties, GlobalUsingsAnalyzer (usings into `GlobalUsings.cs`). A naming rule added at `suggestion` also fails the build | `.editorconfig`, `src/DBAnonymizer.csproj`, `tests/DBAnonymizer.Tests/DBAnonymizer.Tests.csproj` | `dotnet build` |
 | C# | xUnit v3 on Microsoft.Testing.Platform, bUnit | `tests/DBAnonymizer.Tests/DBAnonymizer.Tests.csproj`, `global.json` | `dotnet test --project tests/DBAnonymizer.Tests` |
 | all | CI: Release build and all tests against a SQL Server 2022 container | `.github/workflows/main_anonymizer.yml` | none (CI) |
 
@@ -16,7 +16,7 @@ There is no linter for JS or CSS.
 | ID | Rule | Level | Source |
 |----|------|-------|--------|
 | CG80 | New code builds with no new compiler or analyzer warnings (0 today). | must | the code (0 warnings on `dotnet build`) |
-| CG81 | New code adds no diffs to `dotnet format src/DBAnonymizer.sln --verify-no-changes`. Until the later item fixes them, the 2 existing whitespace diffs (`src/Data/MessageService.cs:7`, `src/Startup.cs:2`) are the only ones allowed. | must | user (D1) |
+| CG81 | New code adds no diffs to `dotnet format src/DBAnonymizer.sln --verify-no-changes` (0 diffs today). | must | user (D1) |
 | CG82 | A warning or analyzer rule is switched off in code only with `#pragma warning disable <ID> // <reason>` and a matching `#pragma warning restore <ID>` around the smallest span. | must | the code (`src/Data/AnonymizerService.cs:244-246`) |
 
 ## Naming
@@ -26,7 +26,7 @@ There is no linter for JS or CSS.
 | CG2 | Boolean names start with `Is`, `Has`, `Needs` or `Can`. | should | the code (`IsText`, `HasRowLevelSecurity`, `NeedsPersonalNumbers`, `IsExecuteDisabled`) |
 | CG3 | Use the existing domain words, not new synonyms: replace list, entry (`ReplaceObject`), replace type, values to keep, skipped entry, plan (`TablePlan`), fake/generated values, run, restricted/hosted. | should | the code (`src/Data/ReplacePlan.cs`, `src/Data/ReplaceObject.cs`) |
 | CG4 | `_` is used only for a discarded lambda parameter; a parameter that is used gets a descriptive name. | should | the code (newer code; departs at `src/Pages/Index.razor:380,385,423`) |
-| CG5 | Methods that return `Task`/`ValueTask` end in `Async`, in `src` and in tests. Razor event handlers (`Connect`, `Save`) are exempt. The five `AnonymizerService` methods without the suffix (`ConnectToDatabase`, `PreviewReplace`, `ExecuteReplace`, `GetColumns`, `ShowExample`) are renamed, and the rule enforced in `.editorconfig`, by a separate chore. | should | user (D3); the code (`ConnectionGuard.PrepareAsync`, `ConfigStore.LoadAsync`) |
+| CG5 | Methods that return `Task`/`ValueTask` end in `Async`, in `src` and in tests. Razor event handlers (`Connect`, `Save`) are exempt. The five `AnonymizerService` methods and its six private helpers are renamed, and the rule is enforced in `.editorconfig` at `error` for every method with the `async` modifier in `src/**/*.cs`. `.razor` code and `tests/` are not checked by the tool, and a non-async method that returns a `Task` is not checked either, but the rule still applies to them. | should | user (D3); the code (`ConnectionGuard.PrepareAsync`, `ConfigStore.LoadAsync`) |
 
 ## Structure
 | ID | Rule | Level | Source |
@@ -99,7 +99,7 @@ There is no linter for JS or CSS.
 | CG62 | The README is updated in the same change when user-visible behaviour, replace types, settings, hosted limits or the project structure change. | should | the code (README) |
 
 ## Open questions
-- D1 and D3 need a later implementation item: move `.editorconfig` to the repository root (`root = true`, `[*]` with 4-space indent and final newline, file-scoped namespaces), fix the 2 format diffs, enforce the `Async` suffix in `.editorconfig`, and rename the five `AnonymizerService` methods. Until then CG81 allows the 2 existing diffs and CG5 allows the five old names.
+- D1 and D3 are done (CHORE-006): root `.editorconfig`, the format diffs fixed, the `Async` suffix enforced and the methods renamed.
 - `docs/architecture.md` does not exist. Blazor Server, one transaction per run, scoped per-circuit services and a CSP without CDN are architecture choices that rules here (CG14, CG32, CG22) rely on; they belong there once it is written.
 
 ## Revisions
