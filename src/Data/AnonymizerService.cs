@@ -31,7 +31,9 @@ namespace DBAnonymizer
                 WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table
                 ORDER BY ORDINAL_POSITION;";
 
-        private const string TableQuery = @"SELECT CAST(t.is_memory_optimized AS bit),
+        // Matches the whole "schema.table" name, so schema and table names that contain
+        // dots still resolve. More than one row means the name is ambiguous.
+        private const string TableQuery = @"SELECT s.name, t.name, CAST(t.is_memory_optimized AS bit),
                     CAST(CASE WHEN t.temporal_type = 2 THEN 1 ELSE 0 END AS bit),
                     t.is_tracked_by_cdc,
                     (SELECT COUNT(*) FROM sys.triggers AS tr WHERE tr.parent_id = t.object_id AND tr.is_disabled = 0),
@@ -41,7 +43,7 @@ namespace DBAnonymizer
                         WHERE p.is_enabled = 1 AND sp.target_object_id = t.object_id) THEN 1 ELSE 0 END AS bit)
                 FROM sys.tables AS t
                 INNER JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-                WHERE s.name = @schema AND t.name = @table;";
+                WHERE s.name + N'.' + t.name = @name;";
 
         private readonly MessageService _messageService;
         private readonly AnonymizerOptions _options;
@@ -232,7 +234,6 @@ namespace DBAnonymizer
                     totalRows += rows;
                     _messageService.SendMessage($"Anonymized {string.Join(", ", plan.Columns.Select(c => c.Column.Name))} in {plan.TableName} ({rows} rows).");
                 }
-                await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -251,6 +252,18 @@ namespace DBAnonymizer
                     : $"An error occurred, all changes were rolled back: {e.Message}");
                 return false;
             }
+
+            try
+            {
+                await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                // The commit may have reached the server before the error (for example when
+                // the connection drops), so whether the changes were saved is not known.
+                _messageService.SendMessage($"The commit failed: {e.Message} The changes may or may not have been saved. Check the database before you run again.");
+                return false;
+            }
             _messageService.SendMessage("Finished database replacements.");
             return true;
         }
@@ -262,7 +275,12 @@ namespace DBAnonymizer
             {
                 await using var connection = await OpenAsync(connectionString, CancellationToken.None).ConfigureAwait(false);
                 _messageService.SendMessage($"Fetching columns for table {selectedTable}");
-                return await GetColumnInfos(connection, selectedTable, CancellationToken.None).ConfigureAwait(false);
+                var schema = await GetTableSchema(connection, selectedTable, CancellationToken.None).ConfigureAwait(false);
+                if (schema.IsAmbiguous)
+                {
+                    _messageService.SendMessage($"The name {selectedTable} matches more than one table.");
+                }
+                return schema.Columns;
             }
             catch (Exception e)
             {
@@ -274,17 +292,29 @@ namespace DBAnonymizer
         public async Task<(string before, string after)> ShowExample(string selectedReplaceType, string selectedColumn, string selectedTable, string connectionString)
         {
             var after = ReplaceTypes.GetValue(selectedReplaceType, GeneratorFactory().Next()) ?? "";
-            var before = "";
-            var table = SqlHelper.QuoteTableName(selectedTable);
-            var column = SqlHelper.QuoteName(selectedColumn);
             await using var connection = await OpenAsync(connectionString, CancellationToken.None).ConfigureAwait(false);
-            using var command = new SqlCommand($"SELECT TOP 1 {column} FROM {table} WHERE {column} IS NOT NULL AND CAST({column} AS nvarchar(max)) <> ''", connection);
-            using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-            if (await reader.ReadAsync().ConfigureAwait(false))
+            var schema = await GetTableSchema(connection, selectedTable, CancellationToken.None).ConfigureAwait(false);
+            var columnInfo = schema.Columns.FirstOrDefault(c => c.Name == selectedColumn);
+            if (schema.SqlName == null || columnInfo == null)
             {
-                before = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "";
+                return ("", after);
             }
+            using var command = new SqlCommand(ReplaceSqlBuilder.SelectExample(schema.SqlName, columnInfo), connection) { CommandTimeout = 30 };
+            using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+            var before = await reader.ReadAsync().ConfigureAwait(false) ? FormatExample(reader.GetValue(0)) : "";
             return (before, after);
+        }
+
+        /// <summary>A current value as text for the preview. Binary values are shown as (the start of) their hex.</summary>
+        public static string FormatExample(object value)
+        {
+            const int MaxBytes = 32;
+            return value switch
+            {
+                DBNull => "",
+                byte[] bytes => "0x" + Convert.ToHexString(bytes, 0, Math.Min(bytes.Length, MaxBytes)) + (bytes.Length > MaxBytes ? "..." : ""),
+                _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? ""
+            };
         }
 
         /// <summary>The rows bulk copied into the temporary table: a row number plus one value per fake column.</summary>
@@ -399,31 +429,32 @@ namespace DBAnonymizer
 
         private static async Task<TableSchema> GetTableSchema(SqlConnection connection, string tableName, CancellationToken cancellationToken)
         {
-            var (schema, table) = SqlHelper.SplitTableName(tableName);
             using var command = new SqlCommand(TableQuery, connection);
-            command.Parameters.AddWithValue("@schema", schema);
-            command.Parameters.AddWithValue("@table", table);
-            bool memoryOptimized, temporal, cdc, rowLevelSecurity;
-            int triggers;
+            command.Parameters.AddWithValue("@name", tableName);
+            var matches = new List<(string Schema, string Table, bool MemoryOptimized, bool Temporal, bool Cdc, int Triggers, bool RowLevelSecurity)>();
             using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    return TableSchema.NotFound;
+                    matches.Add((reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4), reader.GetInt32(5), reader.GetBoolean(6)));
                 }
-                memoryOptimized = reader.GetBoolean(0);
-                temporal = reader.GetBoolean(1);
-                cdc = reader.GetBoolean(2);
-                triggers = reader.GetInt32(3);
-                rowLevelSecurity = reader.GetBoolean(4);
             }
-            var columns = await GetColumnInfos(connection, tableName, cancellationToken).ConfigureAwait(false);
-            return new TableSchema(columns, rowLevelSecurity, memoryOptimized, temporal, cdc, triggers);
+            if (matches.Count == 0)
+            {
+                return TableSchema.NotFound;
+            }
+            if (matches.Count > 1)
+            {
+                return TableSchema.Ambiguous;
+            }
+            var match = matches[0];
+            var columns = await GetColumnInfos(connection, match.Schema, match.Table, cancellationToken).ConfigureAwait(false);
+            return new TableSchema(columns, match.RowLevelSecurity, match.MemoryOptimized, match.Temporal, match.Cdc, match.Triggers,
+                SqlName: $"{SqlHelper.QuoteName(match.Schema)}.{SqlHelper.QuoteName(match.Table)}");
         }
 
-        private static async Task<IReadOnlyList<ColumnInfo>> GetColumnInfos(SqlConnection connection, string tableName, CancellationToken cancellationToken)
+        private static async Task<IReadOnlyList<ColumnInfo>> GetColumnInfos(SqlConnection connection, string schema, string table, CancellationToken cancellationToken)
         {
-            var (schema, table) = SqlHelper.SplitTableName(tableName);
             using var command = new SqlCommand(ColumnsQuery, connection);
             command.Parameters.AddWithValue("@schema", schema);
             command.Parameters.AddWithValue("@table", table);

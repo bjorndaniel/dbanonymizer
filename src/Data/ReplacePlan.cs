@@ -12,11 +12,15 @@ public sealed record ColumnReplacement(
     bool ReplaceEmptyValues);
 
 /// <summary>Everything that is anonymized in one table, done with one UPDATE statement.</summary>
+/// <param name="QuotedTableName">The exact [schema].[table] from the database. When null, it is made from <paramref name="TableName"/>.</param>
 public sealed record TablePlan(
     string TableName,
     IReadOnlyList<FakeColumn> FakeColumns,
-    IReadOnlyList<ColumnReplacement> Columns)
+    IReadOnlyList<ColumnReplacement> Columns,
+    string? QuotedTableName = null)
 {
+    public string SqlName => QuotedTableName ?? SqlHelper.QuoteTableName(TableName);
+
     public bool NeedsPersonalNumbers => FakeColumns.Any(c => c.ReplaceType == ReplaceTypes.PersonalNumber);
 }
 
@@ -28,9 +32,14 @@ public sealed record TableSchema(
     bool IsMemoryOptimized = false,
     bool IsTemporal = false,
     bool IsTrackedByCdc = false,
-    int EnabledTriggers = 0)
+    int EnabledTriggers = 0,
+    string? SqlName = null,
+    bool IsAmbiguous = false)
 {
     public static TableSchema NotFound { get; } = new(Array.Empty<ColumnInfo>());
+
+    /// <summary>The name matches more than one table, e.g. schema "a" table "b.c" and schema "a.b" table "c".</summary>
+    public static TableSchema Ambiguous { get; } = new(Array.Empty<ColumnInfo>(), IsAmbiguous: true);
 }
 
 /// <summary>An entry in the replace list that will not be run, so its real data stays.</summary>
@@ -68,6 +77,7 @@ public static class ReplacePlanner
         {
             var table = schemaByTable.TryGetValue(group.Key, out var found) ? found : TableSchema.NotFound;
             var tableProblem =
+                table.IsAmbiguous ? "the name matches more than one table (the schema or table name contains a dot). Rename one of them." :
                 table.Columns.Count == 0 ? "the table was not found." :
                 table.HasRowLevelSecurity ? "the table has a row-level security policy, which can hide rows from the update." :
                 table.IsMemoryOptimized ? "memory-optimized tables are not supported." :
@@ -126,7 +136,7 @@ public static class ReplacePlanner
 
             if (replacements.Count > 0)
             {
-                plans.Add(new TablePlan(group.Key, fakeColumns, replacements));
+                plans.Add(new TablePlan(group.Key, fakeColumns, replacements, table.SqlName));
                 if (table.IsTemporal)
                 {
                     warnings.Add($"{group.Key} is a system-versioned (temporal) table: its history table keeps the old values. Clean it up separately.");
@@ -179,11 +189,11 @@ public static class ReplaceSqlBuilder
     /// added between generating the values and running the update.
     /// </summary>
     public static string LockAndCount(TablePlan plan) =>
-        $"SELECT COUNT_BIG(*) FROM {SqlHelper.QuoteTableName(plan.TableName)} WITH (TABLOCKX, HOLDLOCK);";
+        $"SELECT COUNT_BIG(*) FROM {plan.SqlName} WITH (TABLOCKX, HOLDLOCK);";
 
     /// <summary>Row count for the preview. No lock: nothing is changed yet.</summary>
     public static string Count(TablePlan plan) =>
-        $"SELECT COUNT_BIG(*) FROM {SqlHelper.QuoteTableName(plan.TableName)};";
+        $"SELECT COUNT_BIG(*) FROM {plan.SqlName};";
 
     public static string CreateFakeTable(TablePlan plan) =>
         $"CREATE TABLE {FakeTable} ([rn] bigint NOT NULL PRIMARY KEY, " +
@@ -204,13 +214,26 @@ public static class ReplaceSqlBuilder
         return $"""
             WITH [target] AS (
                 SELECT {columns}, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS [{RowNumberColumn}]
-                FROM {SqlHelper.QuoteTableName(plan.TableName)}
+                FROM {plan.SqlName}
             )
             UPDATE [target]
             SET {assignments}
             FROM [target]
             INNER JOIN {FakeTable} AS [fake] ON [fake].[rn] = [target].[{RowNumberColumn}];
             """;
+    }
+
+    /// <summary>
+    /// The first current value of a column, for the preview. Only text columns are compared
+    /// with '' (other types, such as image, can't be cast to text), and types the client can't
+    /// read (spatial, hierarchyid) are converted on the server.
+    /// </summary>
+    public static string SelectExample(string quotedTableName, ColumnInfo column)
+    {
+        var name = SqlHelper.QuoteName(column.Name);
+        var value = column.DataType.ToLowerInvariant() is "geography" or "geometry" or "hierarchyid" ? $"{name}.ToString()" : name;
+        var notEmpty = column.IsText ? $" AND CAST({name} AS nvarchar(max)) <> N''" : "";
+        return $"SELECT TOP 1 {value} FROM {quotedTableName} WHERE {name} IS NOT NULL{notEmpty};";
     }
 
     /// <summary>The new value of a column: the generated value, unless the row should keep its current value.</summary>

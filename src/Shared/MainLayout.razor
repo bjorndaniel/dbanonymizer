@@ -26,11 +26,12 @@
         base.OnInitialized();
     }
 
-    private async Task UpdateUI(object sender, MessageEventArgs args)
-    {
-        StatusMessage = args.Message;
-        await InvokeAsync(() => StateHasChanged());
-    }
+    private Task UpdateUI(object sender, MessageEventArgs args) =>
+        InvokeAsync(() =>
+        {
+            StatusMessage = args.Message;
+            StateHasChanged();
+        });
 
     public void Dispose() => MessageService.MessageReceived -= UpdateUI;
 }

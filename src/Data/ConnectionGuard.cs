@@ -68,7 +68,7 @@ public static class ConnectionGuard
             throw new ConnectionRejectedException($"Failover Partner is not allowed. {RunLocally}");
         }
 
-        var host = GetHost(builder.DataSource);
+        var (host, suffix) = ParseDataSource(builder.DataSource);
         IPAddress[] addresses;
         if (IPAddress.TryParse(host, out var literal))
         {
@@ -90,12 +90,54 @@ public static class ConnectionGuard
             throw new ConnectionRejectedException($"Connections to local, private or internal addresses are not allowed. {RunLocally}");
         }
 
+        // Connect to the address that was just checked. Handing SqlClient the name would make
+        // it look the name up again, and a DNS server that answers the second lookup with a
+        // private address (DNS rebinding) would get past the check above. The certificate is
+        // still checked against the name. Azure SQL host names are the exception: Microsoft
+        // controls their DNS, and the Azure SQL gateway needs the name to route the login.
+        if (!IPAddress.TryParse(host, out _) && !IsAzureSqlHost(host))
+        {
+            builder.DataSource = PinDataSource(SelectAddress(addresses), suffix);
+            if (string.IsNullOrEmpty(builder.HostNameInCertificate))
+            {
+                builder.HostNameInCertificate = host;
+            }
+        }
+
         builder.ConnectTimeout = Math.Clamp(builder.ConnectTimeout, 1, 30);
         return builder.ConnectionString;
     }
 
+    private static readonly string[] AzureSqlSuffixes =
+    {
+        ".database.windows.net",
+        ".database.usgovcloudapi.net",
+        ".database.chinacloudapi.cn",
+        ".sql.azuresynapse.net"
+    };
+
+    /// <summary>Azure SQL logical servers, whose DNS only Microsoft controls.</summary>
+    public static bool IsAzureSqlHost(string host) =>
+        AzureSqlSuffixes.Any(suffix => host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && host.Length > suffix.Length);
+
+    /// <summary>Prefers IPv4, because SqlClient handles IPv4 literals in every connection mode.</summary>
+    public static IPAddress SelectAddress(IReadOnlyList<IPAddress> addresses)
+    {
+        var address = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? addresses[0];
+        return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+    }
+
+    /// <summary>A Data Source for the address, keeping the port (",1433") or instance ("\\SQLEXPRESS") from the original.</summary>
+    public static string PinDataSource(IPAddress address, string suffix) => $"tcp:{address}{suffix}";
+
     /// <summary>The host name in a Data Source such as "tcp:server.example.com,1433" or "server\instance".</summary>
-    public static string GetHost(string dataSource)
+    public static string GetHost(string dataSource) => ParseDataSource(dataSource).Host;
+
+    /// <summary>
+    /// Splits a Data Source into the host and the suffix (",port" or "\\instance"), without the
+    /// protocol prefix. Rejects non-TCP protocols and local servers.
+    /// </summary>
+    public static (string Host, string Suffix) ParseDataSource(string dataSource)
     {
         var value = dataSource.Trim();
         var colon = value.IndexOf(':');
@@ -110,22 +152,23 @@ public static class ConnectionGuard
             }
             value = value[(colon + 1)..];
         }
+        string host, rest;
         if (value.StartsWith('['))
         {
             var end = value.IndexOf(']');
-            return end > 0 ? value[1..end] : value;
+            (host, rest) = end > 0 ? (value[1..end], value[(end + 1)..]) : (value, "");
         }
-        var cut = value.IndexOfAny(new[] { ',', '\\' });
-        if (cut >= 0)
+        else
         {
-            value = value[..cut];
+            var cut = value.IndexOfAny(new[] { ',', '\\' });
+            (host, rest) = cut >= 0 ? (value[..cut], value[cut..]) : (value, "");
         }
-        value = value.Trim();
-        if (value is "." or "(local)" || value.StartsWith("(localdb)", StringComparison.OrdinalIgnoreCase))
+        host = host.Trim();
+        if (host is "." or "(local)" || host.StartsWith("(localdb)", StringComparison.OrdinalIgnoreCase))
         {
             throw new ConnectionRejectedException($"Local servers are not allowed. {RunLocally}");
         }
-        return value;
+        return (host, rest.Trim());
     }
 
     /// <summary>Loopback, private, link-local, shared, multicast and other non-public addresses.</summary>

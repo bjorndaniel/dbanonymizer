@@ -1,6 +1,5 @@
-@page "/SaveModal"
 @inject IJSRuntime JSRuntime
-@inject Blazored.LocalStorage.ILocalStorageService LocalStorage
+@inject ConfigStore ConfigStore
 
 <div class="container">
     <div class="large-modal">
@@ -15,7 +14,12 @@
                 <div class="form-group row">
                     <label for="Name" class="col-sm-3 col-form-label px-0">Config name:</label>
                     <div class="col-sm-9 px-0">
-                        <input type="text" class="form-control" id="connectionString" @bind="@SaveConfigData.Name">
+                        <input type="text" class="form-control" id="configName" @bind="@SaveConfigData.Name">
+                        <small class="form-text">Saving with the name of an existing config replaces it.</small>
+                        @if (Error != null)
+                        {
+                            <small class="form-text text-danger">@Error</small>
+                        }
                     </div>
                 </div>
             </div>
@@ -50,20 +54,23 @@
     [Parameter]
     public DBAnonymizerConfig SaveConfigData { get; set; } = null!;
 
+    private string? Error { get; set; }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        await JSRuntime.InvokeAsync<string>("showJson", JsonSerializer.Serialize(SaveConfigData));
+        if (firstRender)
+        {
+            await JSRuntime.InvokeVoidAsync("showJson", JsonSerializer.Serialize(SaveConfigData));
+        }
     }
 
     private async Task SaveConfig()
     {
-        var saved = await LocalStorage.GetItemAsync<DBAnonymizerConfigs>(nameof(DBAnonymizerConfigs)) ?? new DBAnonymizerConfigs();
-        if (SaveConfigData != null)
+        Error = await ConfigStore.SaveAsync(SaveConfigData);
+        if (Error == null)
         {
-            saved.Configs.Add(SaveConfigData);
+            await BlazoredModal.CloseAsync(ModalResult.Ok<bool>(true));
         }
-        await LocalStorage.SetItemAsync(nameof(DBAnonymizerConfigs), saved);
-        await BlazoredModal.CloseAsync(ModalResult.Ok<bool>(true));
     }
 
     private async Task Cancel() =>

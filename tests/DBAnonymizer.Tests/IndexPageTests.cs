@@ -26,6 +26,7 @@ public sealed class IndexPageTests : IClassFixture<SqlServerFixture>, IDisposabl
         _context.Services.AddSingleton<RunLimiter>();
         _context.Services.AddScoped<MessageService>();
         _context.Services.AddScoped<AnonymizerService>();
+        _context.Services.AddScoped<ConfigStore>();
     }
 
     public void Dispose() => _context.Dispose();
@@ -104,6 +105,42 @@ public sealed class IndexPageTests : IClassFixture<SqlServerFixture>, IDisposabl
         await click.WaitAsync(TimeSpan.FromSeconds(30), Xunit.TestContext.Current.CancellationToken);
         page.WaitForAssertion(() => Assert.False(Button(page, "Execute").HasAttribute("disabled")), TimeSpan.FromSeconds(30));
         Assert.Single(_context.JSInterop.Invocations["prompt"]);
+    }
+
+    [Fact]
+    public void A_broken_saved_config_is_reported_and_the_page_still_works()
+    {
+        _context.JSInterop.Setup<string?>("localStorage.getItem", _ => true).SetResult("{ broken");
+
+        var page = _context.Render<Index>();
+
+        page.WaitForAssertion(() => Assert.Contains("The saved configs could not be read", page.Markup), TimeSpan.FromSeconds(10));
+        Assert.Contains("No saved configs", page.Markup);
+    }
+
+    [Fact]
+    public async Task Saved_configs_can_be_deleted()
+    {
+        var configs = new DBAnonymizerConfigs
+        {
+            Configs =
+            {
+                new DBAnonymizerConfig { Name = "Keep me" },
+                new DBAnonymizerConfig { Name = "Delete me" }
+            }
+        };
+        var stored = JsonSerializer.Serialize(configs);
+        _context.JSInterop.Setup<string?>("localStorage.getItem", _ => true).SetResult(stored);
+        _context.JSInterop.SetupVoid("localStorage.setItem", _ => true).SetVoidResult();
+        _context.JSInterop.Setup<bool>("confirm", _ => true).SetResult(true);
+
+        var page = _context.Render<Index>();
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("a.config-delete").Count), TimeSpan.FromSeconds(10));
+        await page.FindAll("a.config-delete").Single(a => a.GetAttribute("title") == "Delete Delete me").ClickAsync(new());
+
+        var saved = JsonSerializer.Deserialize<DBAnonymizerConfigs>((string)_context.JSInterop.Invocations["localStorage.setItem"].Last().Arguments[1]!)!;
+        Assert.Equal(new[] { "Keep me" }, saved.Configs.Select(c => c.Name));
+        Assert.Contains("Delete the saved config \"Delete me\"?", (string)_context.JSInterop.Invocations["confirm"].Single().Arguments[0]!);
     }
 
     [Fact]

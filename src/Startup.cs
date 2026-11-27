@@ -13,13 +13,15 @@ public class Startup
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddRazorPages();
-        services.AddServerSideBlazor();
+        // Saved configs are read from the browser in one message; the default limit is 32 KB.
+        services.AddServerSideBlazor().AddHubOptions(o => o.MaximumReceiveMessageSize = 1024 * 1024);
         services.AddBlazoredModal();
         services.AddBlazoredLocalStorage();
         services.AddMediaQueryService();
         services.Configure<AnonymizerOptions>(Configuration.GetSection(AnonymizerOptions.SectionName));
         services.AddSingleton<RunLimiter>();
         services.AddScoped<AnonymizerService>();
+        services.AddScoped<ConfigStore>();
         // Scoped: one per Blazor circuit, so status messages only reach the user they belong to.
         services.AddScoped<MessageService>();
     }
@@ -39,6 +41,19 @@ public class Startup
         }
 
         app.UseHttpsRedirection();
+        app.Use(async (context, next) =>
+        {
+            // Scripts only from this site (no inline or third-party scripts), no framing.
+            // 'unsafe-inline' styles are needed for style attributes in components.
+            var headers = context.Response.Headers;
+            headers["Content-Security-Policy"] =
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+                "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+            headers["X-Content-Type-Options"] = "nosniff";
+            headers["X-Frame-Options"] = "DENY";
+            headers["Referrer-Policy"] = "no-referrer";
+            await next();
+        });
         app.UseRouting();
 
         app.UseEndpoints(endpoints =>

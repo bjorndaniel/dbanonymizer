@@ -63,6 +63,60 @@ public class ConnectionGuardTests
     }
 
     [Theory]
+    [InlineData("tcp:db.example.com,1433", "db.example.com", ",1433")]
+    [InlineData("db.example.com\\SQLEXPRESS", "db.example.com", "\\SQLEXPRESS")]
+    [InlineData("db.example.com", "db.example.com", "")]
+    [InlineData("tcp:[2001:db8::1],1433", "2001:db8::1", ",1433")]
+    public void ParseDataSource_splits_host_and_suffix(string dataSource, string host, string suffix) =>
+        Assert.Equal((host, suffix), ConnectionGuard.ParseDataSource(dataSource));
+
+    [Theory]
+    [InlineData("myserver.database.windows.net", true)]
+    [InlineData("MyServer.Database.Windows.Net", true)]
+    [InlineData("myserver.database.usgovcloudapi.net", true)]
+    [InlineData("database.windows.net", false)]
+    [InlineData("myserver.database.windows.net.evil.example", false)]
+    [InlineData("evildatabase.windows.net", false)]
+    public void IsAzureSqlHost_only_matches_azure_sql_names(string host, bool expected) =>
+        Assert.Equal(expected, ConnectionGuard.IsAzureSqlHost(host));
+
+    [Fact]
+    public void Pinned_data_source_keeps_port_and_instance_and_prefers_ipv4()
+    {
+        var addresses = new[] { IPAddress.Parse("2001:4860:4860::8888"), IPAddress.Parse("8.8.8.8") };
+        Assert.Equal("tcp:8.8.8.8,1433", ConnectionGuard.PinDataSource(ConnectionGuard.SelectAddress(addresses), ",1433"));
+        Assert.Equal("tcp:8.8.8.8\\SQLEXPRESS", ConnectionGuard.PinDataSource(IPAddress.Parse("8.8.8.8"), "\\SQLEXPRESS"));
+        Assert.Equal("tcp:2001:4860:4860::8888", ConnectionGuard.PinDataSource(ConnectionGuard.SelectAddress(new[] { addresses[0] }), ""));
+    }
+
+    [Fact]
+    public async Task Host_names_are_resolved_once_and_the_checked_address_is_used()
+    {
+        string prepared;
+        try
+        {
+            prepared = await Prepare("Server=tcp:dns.google,1433;User ID=sa;Password=x");
+        }
+        catch (ConnectionRejectedException e) when (e.Message.StartsWith("Could not find"))
+        {
+            Assert.Skip("No DNS available.");
+            return;
+        }
+        var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(prepared);
+        // SqlClient gets the address, so it can't be handed a different one by a second lookup.
+        Assert.Matches(@"^tcp:8\.8\.(8\.8|4\.4),1433$", builder.DataSource);
+        Assert.Equal("dns.google", builder.HostNameInCertificate);
+    }
+
+    [Fact]
+    public async Task Ip_addresses_are_used_as_given()
+    {
+        var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(await Prepare("Server=8.8.8.8,1433;User ID=sa;Password=x"));
+        Assert.Equal("8.8.8.8,1433", builder.DataSource);
+        Assert.Equal("", builder.HostNameInCertificate);
+    }
+
+    [Theory]
     [InlineData("8.8.8.8", false)]
     [InlineData("20.50.1.1", false)]
     [InlineData("2001:4860:4860::8888", false)]

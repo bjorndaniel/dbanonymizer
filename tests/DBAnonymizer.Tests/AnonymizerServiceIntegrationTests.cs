@@ -1,3 +1,4 @@
+using System.Net;
 namespace DBAnonymizer.Tests;
 
 /// <summary>Runs the anonymizer against a real SQL Server (see <see cref="SqlServerFixture"/>).</summary>
@@ -442,6 +443,122 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         Assert.Equal(new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(_db.ConnectionString).InitialCatalog, result.Database);
         Assert.False(string.IsNullOrEmpty(result.Server));
         Assert.Contains($"dbo.{table}", result.Tables);
+    }
+
+    [Fact]
+    public async Task A_failed_commit_is_reported_as_unknown_not_as_rolled_back()
+    {
+        _db.SkipIfUnavailable();
+        var table = UniqueTable("Commit");
+        await _db.ExecuteAsync($"""
+            CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+            INSERT INTO dbo.[{table}] VALUES (1, N'ORIGINAL');
+            """);
+        var appName = $"commit-test-{Guid.NewGuid():N}";
+        var connectionString = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(_db.ConnectionString) { ApplicationName = appName, Pooling = false }.ConnectionString;
+        var messageService = new MessageService();
+        var messages = new List<string>();
+        messageService.MessageReceived += (_, e) =>
+        {
+            messages.Add(e.Message);
+            // The last table is done and the commit comes next: kill the session now.
+            if (e.Message.StartsWith("Anonymized"))
+            {
+                using var killer = new Microsoft.Data.SqlClient.SqlConnection(_db.ConnectionString);
+                killer.Open();
+                using var find = new Microsoft.Data.SqlClient.SqlCommand("SELECT session_id FROM sys.dm_exec_sessions WHERE program_name = @app", killer);
+                find.Parameters.AddWithValue("@app", appName);
+                var sessionId = (short)find.ExecuteScalar()!;
+                using var kill = new Microsoft.Data.SqlClient.SqlCommand($"KILL {sessionId}", killer);
+                kill.ExecuteNonQuery();
+            }
+            return Task.CompletedTask;
+        };
+        var service = CreateService(messageService);
+
+        Assert.False(await service.ExecuteReplace(new[] { Replace(table, "Name", ReplaceTypes.FirstName) }, connectionString, TestContext.Current.CancellationToken));
+
+        Assert.Contains(messages, m => m.StartsWith("The commit failed") && m.Contains("may or may not have been saved"));
+        Assert.DoesNotContain(messages, m => m.Contains("rolled back"));
+        // A killed session is rolled back by the server.
+        Assert.Equal("ORIGINAL", (await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]")).Single()[0]);
+    }
+
+    [Fact]
+    public async Task Preview_of_current_values_works_for_any_column_type()
+    {
+        _db.SkipIfUnavailable();
+        var table = UniqueTable("Types");
+        await _db.ExecuteAsync($"""
+            CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Picture image NULL, Data varbinary(max) NULL, Place geography NULL, Notes ntext NULL, Name nvarchar(50) NULL);
+            INSERT INTO dbo.[{table}] VALUES (1, NULL, NULL, NULL, N'', N''),
+                (2, 0x0102FF, 0x{new string('A', 100)}, geography::Point(59.33, 18.07, 4326), N'Some notes', N'Emma');
+            """);
+
+        async Task<string> Before(string column) =>
+            (await _service.ShowExample(ReplaceTypes.FirstName, column, $"dbo.{table}", _db.ConnectionString)).before;
+
+        Assert.Equal("0x0102FF", await Before("Picture"));
+        Assert.Equal("0x" + new string('A', 64) + "...", await Before("Data"));
+        Assert.StartsWith("POINT (18.07 59.33", await Before("Place"));
+        Assert.Equal("Some notes", await Before("Notes"));
+        Assert.Equal("Emma", await Before("Name"));
+    }
+
+    [Fact]
+    public async Task Schema_names_with_dots_work_and_ambiguous_names_are_skipped()
+    {
+        _db.SkipIfUnavailable();
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var dotted = $"a{suffix}.b";
+        await _db.ExecuteAsync($"EXEC('CREATE SCHEMA [{dotted}]'); EXEC('CREATE SCHEMA [a{suffix}]');");
+        await _db.ExecuteAsync($"""
+            CREATE TABLE [{dotted}].[T] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+            INSERT INTO [{dotted}].[T] VALUES (1, N'ORIGINAL');
+            CREATE TABLE [{dotted}].[U] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+            CREATE TABLE [a{suffix}].[b.U] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+            """);
+
+        var columns = await _service.GetColumns($"{dotted}.T", _db.ConnectionString);
+        Assert.Contains(columns, c => c.Name == "Name");
+
+        var preview = await _service.PreviewReplace(new[]
+        {
+            new ReplaceObject { TableName = $"{dotted}.T", ColumnName = "Name", ReplaceType = ReplaceTypes.FirstName },
+            new ReplaceObject { TableName = $"{dotted}.U", ColumnName = "Name", ReplaceType = ReplaceTypes.FirstName }
+        }, _db.ConnectionString, TestContext.Current.CancellationToken);
+        Assert.Equal($"{dotted}.T", preview.Tables.Single().TableName);
+        Assert.Contains("matches more than one table", preview.Skipped.Single().Reason);
+
+        Assert.True(await _service.ExecuteReplace(new[]
+        {
+            new ReplaceObject { TableName = $"{dotted}.T", ColumnName = "Name", ReplaceType = ReplaceTypes.FirstName }
+        }, _db.ConnectionString, TestContext.Current.CancellationToken), Messages);
+        Assert.NotEqual("ORIGINAL", (await _db.QueryAsync($"SELECT Name FROM [{dotted}].[T]")).Single()[0]);
+    }
+
+    [Fact]
+    public async Task SqlClient_connects_with_a_pinned_address_and_the_name_for_the_certificate()
+    {
+        _db.SkipIfUnavailable();
+        var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(_db.ConnectionString);
+        string host, suffix;
+        try
+        {
+            (host, suffix) = ConnectionGuard.ParseDataSource(builder.DataSource);
+        }
+        catch (ConnectionRejectedException)
+        {
+            Assert.Skip("The test server is not reached over TCP (e.g. LocalDB).");
+            return;
+        }
+        var addresses = IPAddress.TryParse(host, out var literal) ? new[] { literal } : await Dns.GetHostAddressesAsync(host, TestContext.Current.CancellationToken);
+        builder.DataSource = ConnectionGuard.PinDataSource(ConnectionGuard.SelectAddress(addresses), suffix);
+        builder.HostNameInCertificate = host;
+
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(builder.ConnectionString);
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(System.Data.ConnectionState.Open, connection.State);
     }
 
     [Fact]

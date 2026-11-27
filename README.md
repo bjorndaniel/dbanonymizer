@@ -109,7 +109,7 @@ By default, rows where the column is `NULL` or empty keep that value, so optiona
 
 Click the blue **shuffle** button (*Show example for column*) to compare data before and after. This works with any column type:
 
-- **Before** shows the first non-empty value currently in the selected column.
+- **Before** shows the first non-empty value currently in the selected column. Binary values (`image`, `varbinary`) are shown as hex, and spatial values as text.
 - **After** shows a randomly generated value of the selected replace type.
 
 Use the preview to check that you picked the right column and replace type. It does not change anything in the database.
@@ -158,6 +158,7 @@ When the replace list is complete:
 While a run is in progress, **Execute**, **Connect**, **Save config** and **Load config** are disabled. A loading animation is shown, and progress messages such as `Generating 1200 values for dbo.Customers...` and `Anonymized FirstName, Email in dbo.Customers (1200 rows).` appear in the status line and under **Messages**. When it is done, you will see `Finished database replacements.`, and the entries that ran are removed from the replace list. Skipped entries stay in the list, so you can fix or remove them.
 
 - If an error occurs, all changes are rolled back, you will see `An error occurred, all changes were rolled back: <error>`, and your replace list is kept so you can fix the problem and try again.
+- In the rare case that the final commit itself fails (for example because the connection drops at that moment), you will see `The commit failed: ... The changes may or may not have been saved.` Check the database before you run again.
 - If you close the page while a run is in progress, the run is cancelled and rolled back.
 
 Each table is updated with a single statement, so even large tables are fast. The update itself has no timeout.
@@ -191,20 +192,22 @@ Setting up the replace list for a large database takes time, so you can save it 
 
 1. Build your replace list (including any values to keep).
 2. Click **Save config**.
-3. Enter a **Config name**. The dialog shows the JSON that will be stored.
+3. Enter a **Config name**. The dialog shows the JSON that will be stored. Saving with the name of an existing config replaces that config.
 4. Click **Save**.
 
 **Load config**
 
 - Click **Load config** and choose a saved configuration from the dropdown. It **replaces** the current replace list. Changes you make afterwards, or running Execute, do not change the saved config.
 - Saved configs appear in the dropdown as soon as you save them. You don't need to reload the page.
+- To delete a saved config, click the trash icon next to it in the dropdown and confirm.
 - Connect to the database first, so the application can run the replacements.
 
 **Where configs are stored**
 
 - Configurations are stored in your **browser's local storage** under the key `DBAnonymizerConfigs`. They are tied to that browser and that site. They are not stored on the server and are not shared between machines.
 - The **connection string is never saved**, only the table/column/replace-type list and values to keep.
-- There is no delete button in the UI. To remove saved configs, delete the `DBAnonymizerConfigs` key from local storage in your browser's developer tools (Application → Local Storage).
+- All saved configs together can take up to 256 KB. If saving would go over that, you get a message; delete some configs or use fewer values to keep.
+- If the stored data is damaged (for example edited by hand), the page shows a message instead of failing, and the next save replaces it.
 
 A saved config looks like this:
 
@@ -282,7 +285,13 @@ The `Anonymizer` section in `appsettings.json` controls the protections for a sh
 | `MaxConcurrentRuns` | `2` | `0` | How many runs may execute at once on the server. `0` means no limit. |
 | `MaxRowsPerRun` | `1000000` | `0` | The most rows one run may touch. `0` means no limit. |
 
-`dotnet run` and Visual Studio use the Development settings, so there are no limits locally. If you publish the app and run it yourself (for example inside your own network), you can switch them off with environment variables, such as `Anonymizer__RestrictConnections=false`.
+How `RestrictConnections` checks the server: the server name is looked up once, every address it resolves to must be public, and the app then connects to that checked address (the certificate is still validated against the name). So a DNS server can't answer the check with a public address and the actual connection with an internal one (DNS rebinding). Azure SQL names (`*.database.windows.net` and the other Azure clouds) are the exception and are connected to by name, because Microsoft controls their DNS and the Azure SQL gateway needs the name to route the login.
+
+What it can't prevent: a SQL server that the app connects to can tell the client to reconnect somewhere else (TDS routing, which Azure SQL uses), and SqlClient follows that. A malicious server could use it to make the app open a connection to an internal address. Treat the connection checks as one layer, and keep the hosted web app without access to internal networks (no VNet integration) and without a managed identity.
+
+`dotnet run` and Visual Studio use the Development settings, so there are no limits locally.
+
+Every response also gets security headers: a Content-Security-Policy that only allows scripts from the app itself (no inline or third-party scripts) and forbids framing, plus `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`. If you add a script, put it in a file under `wwwroot/js`. If you publish the app and run it yourself (for example inside your own network), you can switch them off with environment variables, such as `Anonymizer__RestrictConnections=false`.
 
 ### Try it with a throwaway SQL Server
 
@@ -331,7 +340,7 @@ Each run creates a temporary database and drops it afterwards. The GitHub Action
 src/
 ├── Pages/
 │   ├── Index.razor              # The main (and only) page: UI and interaction logic
-│   └── _Host.cshtml             # Host page, JS helpers (JSON viewer)
+│   └── _Host.cshtml             # Host page (scripts are in wwwroot/js)
 ├── Components/
 │   ├── SaveModal.razor          # "Save config" dialog
 │   └── ItemsToKeepModal.razor   # "Values to keep" dialog
@@ -345,7 +354,7 @@ src/
 │   ├── ReplaceTypes.cs          # The replace types and their values
 │   ├── ColumnInfo.cs            # Column name, type and length
 │   ├── ReplaceObject.cs         # Replace list entry + values to keep, SQL quoting helpers
-│   ├── SaveConfig.cs            # Saved configuration models
+│   ├── SaveConfig.cs            # Saved configuration models and ConfigStore (local storage)
 │   └── MessageService.cs        # Status messages to the UI (one per user session)
 ├── Shared/MainLayout.razor      # Layout and footer status line
 ├── Startup.cs / Program.cs      # ASP.NET Core / Blazor Server setup
@@ -354,7 +363,7 @@ tests/
 └── DBAnonymizer.Tests/          # xUnit unit tests, SQL Server integration tests, bUnit page tests
 ```
 
-**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4, Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), [Bogus](https://github.com/bchavez/Bogus), Microsoft.Data.SqlClient, xUnit v3, bUnit.
+**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4 (CSS 4.0, JS 4.6.2), jQuery 3.7.1 slim (served from the app, no CDN), Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), [Bogus](https://github.com/bchavez/Bogus), Microsoft.Data.SqlClient, xUnit v3, bUnit.
 
 ---
 
