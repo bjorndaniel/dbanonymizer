@@ -1,0 +1,6 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.SqlServerFixtureTests",
+  "breaks": [
+  {"id":"B1","description":"AC1: drop without SINGLE_USER","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}]; END","replace":"DROP DATABASE [{name}]; END"},
+  {"id":"B2","description":"AC1: guard inverted","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"IF DB_ID(N'{name}') IS NOT NULL BEGIN","replace":"IF DB_ID(N'{name}') IS NULL BEGIN"},
+  {"id":"B3","description":"AC1: dispose skips extra databases (not tracked)","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"        await CreateDatabaseAsync(name, collation);\r\n        return","replace":"        await ExecuteAsync(_serverConnectionString!, $\"CREATE DATABASE [{name}] COLLATE {collation};\");\r\n        return"}
+]}

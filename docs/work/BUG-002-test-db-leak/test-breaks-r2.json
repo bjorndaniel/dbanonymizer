@@ -1,0 +1,9 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests --filter \"FullyQualifiedName~SqlServerFixtureTests\"",
+  "breaks": [
+    {"id":"B1","description":"Q2 retry disabled","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"attempt < MaxDropAttempts &&","replace":"attempt < 1 &&"},
+    {"id":"B2","description":"Q1 no per-database isolation","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"            catch (Exception e) when (e is not OperationCanceledException)\n            {\n                failures.Add","replace":"            catch (Exception e) when (e is not OperationCanceledException && false)\n            {\n                failures.Add"},
+    {"id":"B3","description":"Q3 failed init does not clean up","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"            // The name was tracked before CREATE, so a half-created database is dropped too.\n            await CleanUpAfterFailedInitAsync();","replace":"            // x\n"},
+    {"id":"B4","description":"Q4 ProcessExit handler not registered","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"AppDomain.CurrentDomain.ProcessExit += _processExitHandler;","replace":""},
+    {"id":"B5","description":"Q1 aggregate not thrown","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"if (failures.Count > 0)","replace":"if (false)"},
+    {"id":"B6","description":"retry predicate ignored (retries everything)","file":"tests/DBAnonymizer.Tests/SqlServerFixture.cs","find":"&& _isRetryable(e))","replace":")"}
+  ] }
