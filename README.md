@@ -281,7 +281,7 @@ The `Anonymizer` section in `appsettings.json` controls the protections for a sh
 
 | Setting | `appsettings.json` (hosted) | `appsettings.Development.json` | Meaning |
 |---|---|---|---|
-| `RestrictConnections` | `true` | `false` | Only SQL logins to public addresses, no Windows/managed-identity authentication, `AttachDBFilename` or failover partners, and general connection errors. |
+| `RestrictConnections` | `true` | `false` | Only SQL logins to public addresses, no Windows, managed-identity or service-principal authentication, `AttachDBFilename` or failover partners, and general connection errors. |
 | `MaxConcurrentRuns` | `2` | `0` | How many runs may execute at once on the server. `0` means no limit. |
 | `MaxRowsPerRun` | `1000000` | `0` | The most rows one run may touch. `0` means no limit. |
 
@@ -290,6 +290,10 @@ How `RestrictConnections` checks the server: the server name is looked up once, 
 What it can't prevent: a SQL server that the app connects to can tell the client to reconnect somewhere else (TDS routing, which Azure SQL uses), and SqlClient follows that. A malicious server could use it to make the app open a connection to an internal address. Treat the connection checks as one layer, and keep the hosted web app without access to internal networks (no VNet integration) and without a managed identity.
 
 `dotnet run` and Visual Studio use the Development settings, so there are no limits locally.
+
+Outside Development, the page shows a warning that names each protection that is switched off. Nothing is blocked and the app starts as usual. If you self-host on a private network and switched them off on purpose, you can ignore the warning.
+
+Entra ID sign-in modes (such as `ActiveDirectoryServicePrincipal`) need the `Microsoft.Data.SqlClient.Extensions.Azure` package, which this build does not include.
 
 Every response also gets security headers: a Content-Security-Policy that only allows scripts from the app itself (no inline or third-party scripts) and forbids framing, plus `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`. If you add a script, put it in a file under `wwwroot/js`. If you publish the app and run it yourself (for example inside your own network), you can switch them off with environment variables, such as `Anonymizer__RestrictConnections=false`.
 
@@ -342,6 +346,7 @@ src/
 │   ├── Index.razor              # The main (and only) page: UI and interaction logic
 │   └── _Host.cshtml             # Host page (scripts are in wwwroot/js)
 ├── Components/
+│   ├── ProtectionsWarning.razor # Warning banner when hosted protections are off
 │   ├── SaveModal.razor          # "Save config" dialog
 │   └── ItemsToKeepModal.razor   # "Values to keep" dialog
 ├── Data/
@@ -349,6 +354,7 @@ src/
 │   ├── ReplacePlan.cs           # Checks the replace list against the schema, builds the SQL
 │   ├── ConnectionGuard.cs       # Connection string rules for the hosted version
 │   ├── AnonymizerOptions.cs     # Settings, and the limit on concurrent runs
+│   ├── ProtectionCheck.cs       # Which hosted protections are switched off
 │   ├── FakePersonGenerator.cs   # Random people (Bogus), unique e-mails/usernames
 │   ├── TestPersonalNumbers.txt  # Skatteverket's test personal numbers (embedded resource)
 │   ├── ReplaceTypes.cs          # The replace types and their values

@@ -12,11 +12,13 @@ public sealed class ConnectionRejectedException : Exception
 /// </summary>
 public static class ConnectionGuard
 {
+    // ActiveDirectoryServicePrincipal is not allowed: SqlClient hands the STS URL that the
+    // server supplies to the sign-in provider without checking it, so a malicious server
+    // could choose where the app sends HTTP requests (T3).
     private static readonly SqlAuthenticationMethod[] AllowedAuthentication =
     {
         SqlAuthenticationMethod.NotSpecified,
-        SqlAuthenticationMethod.SqlPassword,
-        SqlAuthenticationMethod.ActiveDirectoryServicePrincipal
+        SqlAuthenticationMethod.SqlPassword
     };
 
     /// <summary>Azure's platform endpoint (wireserver). Public range, but internal to every Azure host.</summary>
@@ -50,6 +52,10 @@ public static class ConnectionGuard
         if (builder.IntegratedSecurity)
         {
             throw new ConnectionRejectedException($"Windows authentication (Integrated Security) is not allowed. Use a SQL login. {RunLocally}");
+        }
+        if (builder.Authentication == SqlAuthenticationMethod.ActiveDirectoryServicePrincipal)
+        {
+            throw new ConnectionRejectedException($"Authentication={builder.Authentication} is not allowed. Use a SQL login.");
         }
         if (!AllowedAuthentication.Contains(builder.Authentication))
         {

@@ -1,0 +1,13 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.ProtectionCheckTests --filter-class DBAnonymizer.Tests.ProtectionsWarningTests --filter-class DBAnonymizer.Tests.ConnectionGuardTests",
+  "breaks": [
+   {"id":"B1","description":"AC1 runs boundary: <= 0 to < 0","file":"src/Data/ProtectionCheck.cs","find":"options.MaxConcurrentRuns <= 0","replace":"options.MaxConcurrentRuns < 0"},
+   {"id":"B2","description":"AC1 runs boundary: a limit of 1 counts as off","file":"src/Data/ProtectionCheck.cs","find":"options.MaxConcurrentRuns <= 0","replace":"options.MaxConcurrentRuns <= 1"},
+   {"id":"B3","description":"AC1 rows boundary: a limit of 1 counts as off","file":"src/Data/ProtectionCheck.cs","find":"options.MaxRowsPerRun <= 0","replace":"options.MaxRowsPerRun <= 1"},
+   {"id":"B4","description":"AC1 outside Development: Staging hidden (only Production warns)","file":"src/Components/ProtectionsWarning.razor","find":"Environment.IsDevelopment()","replace":"!Environment.IsProduction()"},
+   {"id":"B5","description":"AC1 render only with 2+ entries","file":"src/Components/ProtectionsWarning.razor","find":"_disabled.Count > 0","replace":"_disabled.Count > 1"},
+   {"id":"B6","description":"AC1 banner does not name the setting","file":"src/Components/ProtectionsWarning.razor","find":"<strong>@protection.Setting</strong>","replace":"<strong>@protection.Effect</strong>"},
+   {"id":"B7","description":"AC1 component ignores configured options","file":"src/Components/ProtectionsWarning.razor","find":"GetDisabledProtections(Options.Value","replace":"GetDisabledProtections(new AnonymizerOptions()"},
+   {"id":"B8","description":"Step 3: banner below the page body instead of above","file":"src/Shared/MainLayout.razor","find":"<ProtectionsWarning />\r\n        @Body","replace":"@Body\r\n        <ProtectionsWarning />"},
+   {"id":"B9","description":"Step 4: SP back in allow list (explicit check kept)","file":"src/Data/ConnectionGuard.cs","find":"SqlAuthenticationMethod.SqlPassword\r\n","replace":"SqlAuthenticationMethod.SqlPassword, SqlAuthenticationMethod.ActiveDirectoryServicePrincipal\r\n"},
+   {"id":"B10","description":"AC3 E3.2: SP rejected also when unrestricted","file":"src/Data/ConnectionGuard.cs","find":"if (!options.RestrictConnections)","replace":"if (!options.RestrictConnections && builder.Authentication != SqlAuthenticationMethod.ActiveDirectoryServicePrincipal)"}
+  ]}
