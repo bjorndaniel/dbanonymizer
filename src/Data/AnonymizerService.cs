@@ -1,23 +1,22 @@
+using System.Globalization;
+
 namespace DBAnonymizer
 {
     public class AnonymizerService
     {
+        private const int UpdateBatchSize = 500;
         private readonly MessageService _messageService;
         private readonly IHttpClientFactory _clientFactory;
         private readonly Random _random;
         private string _randomUserUrl = "https://randomuser.me/api/";
-        private readonly string _primaryKeyCommand = @"SELECT 
-                                                   column_name as PRIMARYKEYCOLUMN
-                                                 FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS TC 
+        private readonly string _primaryKeyCommand = @"SELECT KU.COLUMN_NAME
+                                                 FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS TC
                                                  INNER JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE AS KU
-                                                     ON TC.CONSTRAINT_TYPE = 'PRIMARY KEY' 
-                                                     AND TC.CONSTRAINT_NAME = KU.CONSTRAINT_NAME 
-                                                     AND KU.table_name='{0}'
-
-                                                 ORDER BY 
-                                                      KU.TABLE_NAME
-                                                     ,KU.ORDINAL_POSITION
-                                                 ; ";
+                                                     ON TC.CONSTRAINT_TYPE = 'PRIMARY KEY'
+                                                     AND TC.CONSTRAINT_NAME = KU.CONSTRAINT_NAME
+                                                     AND TC.CONSTRAINT_SCHEMA = KU.CONSTRAINT_SCHEMA
+                                                 WHERE KU.TABLE_SCHEMA = @schema AND KU.TABLE_NAME = @table
+                                                 ORDER BY KU.ORDINAL_POSITION;";
         public AnonymizerService(MessageService messageService, IHttpClientFactory clientFactory)
         {
             _messageService = messageService;
@@ -56,13 +55,18 @@ namespace DBAnonymizer
             return new List<string>();
         }
 
-        public async Task ExecuteReplace(List<ReplaceObject> replaceObjects, string connectionString)
+        /// <summary>
+        /// Replaces the values for all columns in the list. All updates run in a single
+        /// transaction, so either every change is saved or none is.
+        /// </summary>
+        /// <returns>true if the replacements were committed, otherwise false.</returns>
+        public async Task<bool> ExecuteReplace(List<ReplaceObject> replaceObjects, string connectionString)
         {
             var maxRowCount = 0;
-            if (replaceObjects == null)
+            if (replaceObjects == null || !replaceObjects.Any())
             {
                 _messageService.SendMessage("Nothing to replace!");
-                return;
+                return false;
             }
             foreach (var replacer in replaceObjects)
             {
@@ -82,128 +86,102 @@ namespace DBAnonymizer
             {
                 while (names.Count < maxRowCount)
                 {
-                    names.AddRange(await GetNames(5000).ConfigureAwait(false));
+                    var batch = await GetNames(5000).ConfigureAwait(false);
+                    if (!batch.Any())
+                    {
+                        break;
+                    }
+                    names.AddRange(batch);
                 }
             }
             else
             {
-                names = await GetNames(maxRowCount).ConfigureAwait(false);
+                names = await GetNames(Math.Max(maxRowCount, 1)).ConfigureAwait(false);
+            }
+            if (!names.Any())
+            {
+                _messageService.SendMessage("COULD NOT CONTACT API, PLEASE TRY AGAIN!");
+                return false;
             }
             var commands = new List<string>();
             foreach (var replacer in replaceObjects)
             {
-                string toKeep = string.Empty;
-                if(replacer.ValuesToKeep.Any())
+                var pkColumns = await GetPrimaryKeyColumns(replacer.SchemaName, replacer.TableNameWithoutSchema, connectionString).ConfigureAwait(false);
+                if (pkColumns.Count == 0)
                 {
-                     toKeep = $" AND {replacer.ColumnName} NOT IN ({string.Join(",", replacer.ValuesToKeep.Select(x => $"'{x.Value}'"))})";        
+                    _messageService.SendMessage($"Skipping {replacer.TableName}.{replacer.ColumnName}: the table has no primary key.");
+                    continue;
                 }
-                var pkColumn = await GetPrimaryKeyColumn(replacer.TableName, connectionString).ConfigureAwait(false);
-                var pkColumnType = await GetColumnProperties(pkColumn, replacer.TableName, connectionString).ConfigureAwait(false);
+                if (pkColumns.Count > 1)
+                {
+                    _messageService.SendMessage($"Skipping {replacer.TableName}.{replacer.ColumnName}: composite primary keys are not supported.");
+                    continue;
+                }
+                var pkColumn = SqlHelper.QuoteName(pkColumns[0]);
+                var column = replacer.ColumnNameToSql();
+                var keepValues = replacer.ValuesToKeep
+                    .Where(x => !string.IsNullOrEmpty(x.Value))
+                    .Select(x => SqlHelper.QuoteString(x.Value))
+                    .ToList();
+                var toKeep = keepValues.Any()
+                    ? $" AND ({column} IS NULL OR {column} NOT IN ({string.Join(",", keepValues)}))"
+                    : string.Empty;
+
+                // The counter restarts for every column, so columns in the same table
+                // (e.g. first name and email) get values from the same random person per row.
                 int counter = 0;
                 _messageService.SendMessage($"Starting replacements for {replacer.ColumnName}");
                 using (var connection = new SqlConnection(connectionString))
-                using (var command = new SqlCommand($"SELECT {replacer.ColumnName}, {pkColumn} FROM {replacer.TableNameToSql()} WHERE 1=1 {toKeep} ORDER BY {pkColumn}", connection))
-                using (var countCommand = new SqlCommand($"SELECT COUNT(*) FROM {replacer.TableNameToSql()}", connection))
+                using (var command = new SqlCommand($"SELECT {pkColumn} FROM {replacer.TableNameToSql()} WHERE 1=1{toKeep} ORDER BY {pkColumn}", connection))
                 {
                     await connection.OpenAsync().ConfigureAwait(false);
-                    var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-                    if (!names.Any())
+                    using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+                    while (await reader.ReadAsync().ConfigureAwait(false))
                     {
-                        _messageService.SendMessage("COULD NOT CONTACT API, PLEASE TRY AGAIN!");
-                        return;
-                    }
-                    if (reader.HasRows)
-                    {
-                        while (await reader.ReadAsync().ConfigureAwait(false))
+                        if (counter >= names.Count)
                         {
-                            var value = "";
-                            if (!await reader.IsDBNullAsync(reader.GetOrdinal(replacer.ColumnName)).ConfigureAwait(false))
-                            {
-                                value = reader.GetString(0).Replace("'", "''");
-                            }
-                            dynamic primaryKey; // can be either a string or an int
-                            try
-                            {
-                                if (pkColumnType.Contains("char"))
-                                {
-                                    primaryKey = "'" + reader.GetString(pkColumn) + "'";
-                                }
-                                else
-                                {
-                                    primaryKey = reader.GetInt32(reader.GetOrdinal(pkColumn));
-                                }
-                            }
-                            catch (InvalidCastException e)
-                            {
-                                _messageService.SendMessage(e.Message);
-                                break;
-                            }
-                            catch (IndexOutOfRangeException e)
-                            {
-                                _messageService.SendMessage(e.Message);
-                                break;
-                            }
-                            switch (replacer.ReplaceType)
-                            {
-                                case "Email":
-                                    var mailAddress = $"{names[counter].name.first}.{names[counter].name.last}@nomail.com".Replace("'", "''");
-                                    commands.Add($"UPDATE {replacer.TableNameToSql()} SET {replacer.ColumnName} = '{mailAddress}' WHERE {pkColumn} = {primaryKey}{toKeep}");
-                                    break;
-                                case "First name":
-                                    var firstName = $"{names[counter].name.first}".Replace("'", "''");
-                                    commands.Add($"UPDATE {replacer.TableNameToSql()} SET {replacer.ColumnName} = '{firstName}' WHERE {pkColumn} = {primaryKey}{toKeep}");
-                                    break;
-                                case "Last name":
-                                    var lastName = $"{names[counter].name.last}".Replace("'", "''");
-                                    commands.Add($"UPDATE {replacer.TableNameToSql()} SET {replacer.ColumnName} = '{lastName}' WHERE {pkColumn} = {primaryKey}{toKeep}");
-                                    break;
-                                case "First and last name":
-                                    var firstlast = $"{names[counter].name.first} {names[counter].name.last}".Replace("'", "''");
-                                    commands.Add($"UPDATE {replacer.TableNameToSql()} SET {replacer.ColumnName} = '{firstlast}' WHERE {pkColumn} = {primaryKey}{toKeep}");
-                                    break;
-                                case "Username":
-                                    var username = names[counter].login.username.Replace("'", "''");
-                                    commands.Add($"UPDATE {replacer.TableNameToSql()} SET {replacer.ColumnName} = '{username}' WHERE {pkColumn} = {primaryKey}{toKeep}");
-                                    break;
-                                case "Phonenumber":
-                                    var phone = names[counter].phone;
-                                    commands.Add($"UPDATE {replacer.TableNameToSql()} SET {replacer.ColumnName} = '{phone}' WHERE {pkColumn} = {primaryKey}{toKeep}");
-                                    break;
-                                case "Personal number (yyyymmdd-xxxx)":
-                                    var pNumber = $"{names[counter].dob.date.ToString("yyyyMMdd")}-{_random.Next(1, 9)}{_random.Next(1, 9)}{_random.Next(1, 9)}{_random.Next(1, 9)}";
-                                    commands.Add($"UPDATE {replacer.TableNameToSql()} SET {replacer.ColumnName} = '{pNumber}' WHERE {pkColumn} = {primaryKey}{toKeep}");
-                                    break;
-                                case "Firstname.Lastname":
-                                    var firstdotlast = $"{names[counter].name.first}.{names[counter].name.last}".Replace("'", "''");
-                                    commands.Add($"UPDATE {replacer.TableNameToSql()} SET {replacer.ColumnName} = '{firstdotlast}' WHERE {pkColumn} = {primaryKey}{toKeep}");
-                                    break;
-                                default:
-                                    break;
-                            }
-                            counter++;
+                            names.AddRange(await GetNames(200).ConfigureAwait(false));
                             if (counter >= names.Count)
                             {
-                                names.AddRange(await GetNames(200).ConfigureAwait(false));
+                                _messageService.SendMessage("COULD NOT CONTACT API, PLEASE TRY AGAIN!");
+                                return false;
                             }
-
                         }
+                        var primaryKey = FormatSqlValue(reader.GetValue(0));
+                        var newValue = GenerateValue(replacer.ReplaceType, names[counter]);
+                        if (newValue == null)
+                        {
+                            break;
+                        }
+                        commands.Add($"UPDATE {replacer.TableNameToSql()} SET {column} = {SqlHelper.QuoteString(newValue)} WHERE {pkColumn} = {primaryKey}");
+                        counter++;
                     }
-                    await reader.CloseAsync().ConfigureAwait(false);
                 }
             }
+
+            _messageService.SendMessage($"Running {commands.Count} updates...");
             using (var connection = new SqlConnection(connectionString))
-            using (var commandConnection = new SqlConnection(connectionString))
-            using (var replaceCommand = new SqlCommand())
             {
                 await connection.OpenAsync().ConfigureAwait(false);
-                replaceCommand.Connection = connection;
-                foreach (var command in commands)
+                using var transaction = (SqlTransaction)await connection.BeginTransactionAsync().ConfigureAwait(false);
+                try
                 {
-                    replaceCommand.CommandText = command;
-                    await replaceCommand.ExecuteNonQueryAsync().ConfigureAwait(false);
+                    foreach (var batch in commands.Chunk(UpdateBatchSize))
+                    {
+                        using var replaceCommand = new SqlCommand(string.Join(";\n", batch), connection, transaction);
+                        await replaceCommand.ExecuteNonQueryAsync().ConfigureAwait(false);
+                    }
+                    await transaction.CommitAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    await transaction.RollbackAsync().ConfigureAwait(false);
+                    _messageService.SendMessage("An error occurred, all changes were rolled back.");
+                    throw;
                 }
             }
-            _messageService.SendMessage("Finshed database replacements.");
+            _messageService.SendMessage("Finished database replacements.");
+            return true;
         }
 
         public async Task<IEnumerable<string>> GetColumns(string selectedTable, string connectionString)
@@ -214,8 +192,13 @@ namespace DBAnonymizer
                 using (var connection = new SqlConnection(connectionString))
                 {
                     await connection.OpenAsync().ConfigureAwait(false);
+                    var parts = selectedTable.Split(".");
                     var columnRestrictions = new string[4];
-                    columnRestrictions[2] = selectedTable.Split(".").Last();
+                    if (parts.Length > 1)
+                    {
+                        columnRestrictions[1] = parts.First();
+                    }
+                    columnRestrictions[2] = parts.Last();
                     _messageService.SendMessage($"Fetching columns for table {selectedTable}");
                     var columns = await connection.GetSchemaAsync("Columns", columnRestrictions).ConfigureAwait(false);
                     var result = new List<string>();
@@ -233,102 +216,68 @@ namespace DBAnonymizer
             return new List<string>();
         }
 
-        public async Task<string> GetColumnProperties(string selectedColumn, string selectedTable, string connectionString)
-        {
-            var columnRestrictions = new string[4];
-            columnRestrictions[2] = selectedTable.Split(".").Last();
-
-            using (var connection = new SqlConnection(connectionString))
-            using (var command = new SqlCommand($"SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME='{columnRestrictions[2]}' AND COLUMN_NAME = '{selectedColumn}'"))
-            {
-                await connection.OpenAsync().ConfigureAwait(false);
-                command.Connection = connection;
-                var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-                if (reader.HasRows)
-                {
-                    await reader.ReadAsync().ConfigureAwait(false);
-                    return reader.GetString(0);
-                }
-                return "";
-            }
-        }
-
         public async Task<(string before, string after)> ShowExample(string selectedReplaceType, string selectedColumn, string selectedTable, string connectionString)
         {
             var names = await GetNames(1).ConfigureAwait(false);
             var before = "";
-            var after = "";
             if (!names.Any())
             {
                 _messageService.SendMessage("COULD NOT CONTACT API, PLEASE TRY AGAIN!");
                 return ("", "");
             }
-            var counter = 0;
-            var example = "";
-            switch (selectedReplaceType)
-            {
-                case "Email":
-                    example = $"{names[counter].name.first}.{names[counter].name.last}@nomail.com";
-                    break;
-                case "First name":
-                    example = $"{names[counter].name.first}";
-                    break;
-                case "Last name":
-                    example = $"{names[counter].name.last}";
-                    break;
-                case "First and last name":
-                    example = $"{names[counter].name.first} {names[counter].name.last}";
-                    break;
-                case "Username":
-                    example = names[counter].login.username;
-                    break;
-                case "Phonenumber":
-                    example = names[counter].phone;
-                    break;
-                case "Personal number (yyyymmdd-xxxx)":
-                    example = $"{names[counter].dob.date.ToString("yyyyMMdd")}-{_random.Next(1, 9)}{_random.Next(1, 9)}{_random.Next(1, 9)}{_random.Next(1, 9)}";
-                    break;
-                case "Firstname.Lastname":
-                    example = $"{names[counter].name.first}.{names[counter].name.last}";
-                    break;
-                default:
-                    break;
-            }
+            var after = GenerateValue(selectedReplaceType, names[0]) ?? "";
 
+            var table = string.Join(".", selectedTable.Split(".").Select(SqlHelper.QuoteName));
+            var column = SqlHelper.QuoteName(selectedColumn);
             using (var connection = new SqlConnection(connectionString))
-            using (var command = new SqlCommand($"SELECT {selectedColumn} FROM {selectedTable} where {selectedColumn} IS NOT NULL AND {selectedColumn} <> ''", connection))
-            using (var replaceCommand = new SqlCommand())
+            using (var command = new SqlCommand($"SELECT TOP 1 {column} FROM {table} WHERE {column} IS NOT NULL AND CAST({column} AS nvarchar(max)) <> ''", connection))
             {
                 await connection.OpenAsync().ConfigureAwait(false);
-                var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-                if (reader.HasRows)
+                using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+                if (await reader.ReadAsync().ConfigureAwait(false))
                 {
-                    await reader.ReadAsync().ConfigureAwait(false);
-                    var value = await reader.IsDBNullAsync(0).ConfigureAwait(false) ? "" : reader.GetString(0);
-                    before = value;
+                    before = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "";
                 }
             }
-            after = example;
             return (before, after);
         }
 
-        private async Task<string> GetPrimaryKeyColumn(string tableName, string connectionString)
+        private string? GenerateValue(string replaceType, Person person) => replaceType switch
         {
-            using (var connection = new SqlConnection(connectionString))
-            using (var primaryKeyCommand = new SqlCommand(string.Format(_primaryKeyCommand, tableName.Split(".").Last())))
-            {
-                await connection.OpenAsync().ConfigureAwait(false);
-                primaryKeyCommand.Connection = connection;
-                var reader = await primaryKeyCommand.ExecuteReaderAsync().ConfigureAwait(false);
-                if (reader.HasRows)
-                {
-                    await reader.ReadAsync().ConfigureAwait(false);
-                    var value = await reader.IsDBNullAsync(0) ? "" : reader.GetString(0);
-                    return value;
-                }
+            "Email" => $"{person.name.first}.{person.name.last}@nomail.com",
+            "First name" => person.name.first,
+            "Last name" => person.name.last,
+            "First and last name" => $"{person.name.first} {person.name.last}",
+            "Username" => person.login.username,
+            "Phonenumber" => person.phone,
+            "Personal number (yyyymmdd-xxxx)" => $"{person.dob.date:yyyyMMdd}-{_random.Next(0, 10000):D4}",
+            "Firstname.Lastname" => $"{person.name.first}.{person.name.last}",
+            _ => null
+        };
 
-                return "";
+        /// <summary>Formats a primary key value as a SQL literal.</summary>
+        private static string FormatSqlValue(object value) => value switch
+        {
+            byte or short or int or long or decimal => Convert.ToString(value, CultureInfo.InvariantCulture)!,
+            _ => SqlHelper.QuoteString(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "")
+        };
+
+        private async Task<List<string>> GetPrimaryKeyColumns(string schema, string tableName, string connectionString)
+        {
+            var result = new List<string>();
+            using (var connection = new SqlConnection(connectionString))
+            using (var primaryKeyCommand = new SqlCommand(_primaryKeyCommand, connection))
+            {
+                primaryKeyCommand.Parameters.AddWithValue("@schema", schema);
+                primaryKeyCommand.Parameters.AddWithValue("@table", tableName);
+                await connection.OpenAsync().ConfigureAwait(false);
+                using var reader = await primaryKeyCommand.ExecuteReaderAsync().ConfigureAwait(false);
+                while (await reader.ReadAsync().ConfigureAwait(false))
+                {
+                    result.Add(reader.GetString(0));
+                }
             }
+            return result;
         }
 
         private async Task<List<Person>> GetNames(int rows)
@@ -343,13 +292,11 @@ namespace DBAnonymizer
                     if (result.IsSuccessStatusCode)
                     {
                         var content = await result.Content.ReadAsStringAsync().ConfigureAwait(false);
-
-                        counter = 16;
                         var options = new JsonSerializerOptions
                         {
                             DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
                         };
-                        return JsonSerializer.Deserialize<RandomUserGeneratorResult>(content, options)?.results!;
+                        return JsonSerializer.Deserialize<RandomUserGeneratorResult>(content, options)?.results ?? new List<Person>();
                     }
                     else
                     {

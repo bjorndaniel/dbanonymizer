@@ -223,6 +223,8 @@
 
     private string StatusMessage { get; set; } = "";
     private string ConnectionString { get; set; } = "";
+    private List<string> AllTableNames { get; set; } = new List<string>();
+    private List<string> AllColumnNames { get; set; } = new List<string>();
     private IEnumerable<String> TableNames { get; set; } = new List<string>();
     private IEnumerable<String> ColumnNames { get; set; } = new List<string>();
     private bool IsConnectDisabled => string.IsNullOrWhiteSpace(ConnectionString);
@@ -265,20 +267,40 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        SavedConfigs = await LocalStorage.GetItemAsync<DBAnonymizerConfigs>(nameof(DBAnonymizerConfigs));
+        if (firstRender)
+        {
+            await LoadSavedConfigs();
+        }
+    }
+
+    private async Task LoadSavedConfigs()
+    {
+        SavedConfigs = await LocalStorage.GetItemAsync<DBAnonymizerConfigs>(nameof(DBAnonymizerConfigs)) ?? new DBAnonymizerConfigs();
         await InvokeAsync(StateHasChanged);
     }
 
     private async Task Connect()
     {
-        TableNames = await Service.ConnectToDatabase(ConnectionString);
+        AllTableNames = (await Service.ConnectToDatabase(ConnectionString)).ToList();
+        TableNames = ApplyFilter(AllTableNames, TableFilter);
+        AllColumnNames = new List<string>();
+        ColumnNames = AllColumnNames;
+        SelectedTable = "";
+        SelectedColumn = "";
     }
 
     private async Task TableSelected(string tableName)
     {
         SelectedTable = tableName;
-        ColumnNames = await Service.GetColumns(tableName, ConnectionString);
+        SelectedColumn = "";
+        AllColumnNames = (await Service.GetColumns(tableName, ConnectionString)).ToList();
+        ColumnNames = ApplyFilter(AllColumnNames, ColumnFilter);
     }
+
+    private static IEnumerable<string> ApplyFilter(IEnumerable<string> names, string filter) =>
+        string.IsNullOrWhiteSpace(filter)
+            ? names.ToList()
+            : names.Where(_ => _.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
 
     private void ColumnSelected(string columnName)
     {
@@ -325,15 +347,20 @@
 
     private async Task ExecuteReplace()
     {
+        var shouldExecute = await JSRuntime.InvokeAsync<bool>("shouldExecute");
+        if (!shouldExecute)
+        {
+            return;
+        }
         try
         {
             ShowLoading = true;
-            var shouldExecute = await JSRuntime.InvokeAsync<bool>("shouldExecute");
-            if (shouldExecute)
+            await InvokeAsync(() => StateHasChanged());
+            var succeeded = await Service.ExecuteReplace(ReplaceObjects, ConnectionString);
+            if (succeeded)
             {
-                await InvokeAsync(() => StateHasChanged());
-                await Service.ExecuteReplace(ReplaceObjects, ConnectionString);
-                ReplaceObjects.Clear();
+                // Replace the list rather than clearing it, so a loaded config is left untouched.
+                ReplaceObjects = new List<ReplaceObject>();
                 SelectedReplaceObject = null!;
             }
         }
@@ -343,10 +370,8 @@
         }
         finally
         {
-            ReplaceObjects.Clear();
-            SelectedReplaceObject = null!;
             ShowLoading = false;
-            StatusMessage = "";
+            await InvokeAsync(() => StateHasChanged());
         }
     }
 
@@ -386,23 +411,37 @@
             HideHeader = true
         });
         var result = await modal.Result;
+        if (!result.Cancelled)
+        {
+            await LoadSavedConfigs();
+        }
     }
 
     private void LoadConfig(DBAnonymizerConfig config)
     {
-        ReplaceObjects = config.ReplaceObjects;
+        // Work on a copy so edits and executions don't change the saved config in memory.
+        ReplaceObjects = JsonSerializer.Deserialize<List<ReplaceObject>>(JsonSerializer.Serialize(config.ReplaceObjects)) ?? new List<ReplaceObject>();
+        SelectedReplaceObject = null!;
     }
 
-    private async Task FilterTables()
+    private async Task FilterTables(KeyboardEventArgs e)
     {
+        if (e.Code != "Enter" && e.Code != "NumpadEnter" && e.Key != "Enter")
+        {
+            return;
+        }
         await Task.Delay(TimeSpan.FromMilliseconds(200));
-        TableNames = TableNames.Where(_ => _.ToLower().Contains(TableFilter));
+        TableNames = ApplyFilter(AllTableNames, TableFilter);
     }
 
-    private async Task FilterColumns()
+    private async Task FilterColumns(KeyboardEventArgs e)
     {
+        if (e.Code != "Enter" && e.Code != "NumpadEnter" && e.Key != "Enter")
+        {
+            return;
+        }
         await Task.Delay(TimeSpan.FromMilliseconds(200));
-        ColumnNames = ColumnNames.Where(_ => _.ToLower().Contains(ColumnFilter));
+        ColumnNames = ApplyFilter(AllColumnNames, ColumnFilter);
     }
 
     private void SetReplaceType(string type)

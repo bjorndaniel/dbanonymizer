@@ -16,7 +16,7 @@
                         <i @onclick="@(() => AddItem())" class="oi oi-plus"/>
                     </div>
                 </div>
-                @foreach (var item in ReplaceObject.ValuesToKeep)
+                @foreach (var item in Items)
                 {
                     <div class="row p-1">
                         <div class="col">
@@ -52,18 +52,28 @@
     [Parameter]
     public ReplaceObject ReplaceObject { get; set; } = new();
 
+    // Edits are made on a copy, so Cancel leaves the replace list untouched.
+    private List<ItemToKeep> Items { get; set; } = new();
+
+    protected override void OnInitialized()
+    {
+        Items = ReplaceObject.ValuesToKeep.Select(x => new ItemToKeep { Value = x.Value }).ToList();
+        base.OnInitialized();
+    }
+
     private void RemoveItem(ItemToKeep item)
     {
-        ReplaceObject.ValuesToKeep.Remove(item);
+        Items.Remove(item);
     }
 
     public void AddItem()
     {
-        ReplaceObject.ValuesToKeep.Add(new ());
+        Items.Add(new ());
     }
 
     private async Task SaveItems()
     {
+        ReplaceObject.ValuesToKeep = Items.Where(x => !string.IsNullOrWhiteSpace(x.Value)).ToList();
         await BlazoredModal.CloseAsync(ModalResult.Ok<bool>(true));
     }
 
