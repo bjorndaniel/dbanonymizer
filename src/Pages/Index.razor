@@ -5,6 +5,7 @@
 @inject IJSRuntime JSRuntime
 @inject IModalService Modal
 @inject Blazored.LocalStorage.ILocalStorageService LocalStorage
+@implements IDisposable
 
 <div class="row">
     <div class="col text-center">
@@ -56,6 +57,23 @@
         <p>@StatusMessage</p>
     </div>
 </div>
+@if (MessageLog.Any())
+{
+    <div class="row">
+        <div class="col">
+            <details class="message-log mb-2">
+                <summary>Messages (@MessageLog.Count)</summary>
+                <ul class="list-unstyled mb-1">
+                    @foreach (var message in MessageLog)
+                    {
+                        <li><small>@message</small></li>
+                    }
+                </ul>
+                <button class="btn btn-sm btn-secondary" @onclick="@(() => MessageLog.Clear())">Clear</button>
+            </details>
+        </div>
+    </div>
+}
 @if (!ShowLoading)
 {
     <div class="row">
@@ -97,10 +115,14 @@
                 </div>
                 <table class="table-dark table-striped table-hover w-100">
                     <tbody>
-                    @foreach (var columnName in ColumnNames.OrderBy(_ => _))
+                    @foreach (var column in ColumnNames.OrderBy(_ => _.Name))
                     {
-                        <tr class="p-2 @(SelectedColumn == columnName ? "row-selected" : "")">
-                            <td class="p-1 td-overflow" @onclick="@(() => ColumnSelected(columnName))">@columnName</td>
+                        var canAnonymize = column.IsText && !column.IsComputed;
+                        <tr class="p-2 @(SelectedColumn == column.Name ? "row-selected" : "") @(canAnonymize ? "" : "column-not-text")"
+                            title="@(canAnonymize ? column.DisplayType : $"{column.DisplayType}: only text columns can be anonymized")">
+                            <td class="p-1 td-overflow" @onclick="@(() => ColumnSelected(column))">
+                                @column.Name <small class="column-type">@column.DisplayType</small>
+                            </td>
                         </tr>
                     }
                     </tbody>
@@ -126,12 +148,17 @@
                 </div>
                 <small id="replaceHelp" class="form-text text-muted-app">Select the value type to replace.</small>
             </div>
+            <div class="form-group form-check">
+                <input type="checkbox" class="form-check-input" id="replaceEmptyValues" @bind="@ReplaceEmptyValues">
+                <label class="form-check-label" for="replaceEmptyValues">Also fill empty (NULL) values</label>
+                <small class="form-text text-muted-app">By default, rows where the column is empty keep it empty.</small>
+            </div>
             <div class="form-group">
                 <button class="btn btn-success w-100" @onclick="@(() => AddToReplaceList())"
-                        disabled="@IsColumnSelectDisabled">
+                        disabled="@IsAddDisabled">
                     <i class="oi oi-plus"></i>
                 </button>
-                <small class="form-text text-muted-app">Add to replace list.</small>
+                <small class="form-text text-muted-app">@(IsSelectedColumnNotText ? "Only text columns can be anonymized." : "Add to replace list.")</small>
             </div>
             <div class="form-group">
                 <button class="btn btn-warning w-100" disabled="@IsRemoveReplaceDisabled"
@@ -182,6 +209,10 @@
                             <td class="p-1 " @onclick="@(() => ReplaceObjectSelected(replace))">
                                 @replace.ColumnName
                                 (@replace.TableName)<i class="oi @(GetReplaceIcon(replace.ReplaceType)) pb-1 pl-1"/><span class="text-bold pb-1 pl-1">@(GetReplaceText(replace.ReplaceType))</span>
+                                @if (replace.ReplaceEmptyValues)
+                                {
+                                    <small class="pl-1" title="Empty (NULL) values are filled too">+empty</small>
+                                }
                             </td>
                         </tr>
                     }
@@ -224,15 +255,22 @@
     private string StatusMessage { get; set; } = "";
     private string ConnectionString { get; set; } = "";
     private List<string> AllTableNames { get; set; } = new List<string>();
-    private List<string> AllColumnNames { get; set; } = new List<string>();
+    private List<ColumnInfo> AllColumnNames { get; set; } = new List<ColumnInfo>();
     private IEnumerable<String> TableNames { get; set; } = new List<string>();
-    private IEnumerable<String> ColumnNames { get; set; } = new List<string>();
+    private IEnumerable<ColumnInfo> ColumnNames { get; set; } = new List<ColumnInfo>();
     private bool IsConnectDisabled => string.IsNullOrWhiteSpace(ConnectionString);
     private bool IsExecuteDisabled => !ReplaceObjects?.Any() ?? true;
 
     private bool IsColumnSelectDisabled => string.IsNullOrWhiteSpace(SelectedColumn) ||
                                            string.IsNullOrWhiteSpace(SelectedReplaceType);
 
+    private bool IsSelectedColumnNotText => SelectedColumnInfo != null && (!SelectedColumnInfo.IsText || SelectedColumnInfo.IsComputed);
+    private bool IsAddDisabled => IsColumnSelectDisabled || IsSelectedColumnNotText;
+    private ColumnInfo? SelectedColumnInfo { get; set; }
+    private bool ReplaceEmptyValues { get; set; }
+    private const int MaxLogMessages = 100;
+    private List<string> MessageLog { get; } = new List<string>();
+    private readonly CancellationTokenSource _cancellation = new CancellationTokenSource();
     private bool IsRemoveReplaceDisabled => SelectedReplaceObject == null;
     private bool ShowLoading { get; set; }
     private string SelectedTable { get; set; } = "";
@@ -250,17 +288,7 @@
 
     protected override void OnInitialized()
     {
-        ReplaceTypes = new List<string>
-        {
-            "Email",
-            "First and last name",
-            "First name",
-            "Last name",
-            "Personal number (yyyymmdd-xxxx)",
-            "Phonenumber",
-            "Username",
-            "Firstname.Lastname"
-        };
+        ReplaceTypes = DBAnonymizer.ReplaceTypes.All.ToList();
         MessageService.MessageReceived += UpdateUI;
         base.OnInitialized();
     }
@@ -283,16 +311,16 @@
     {
         AllTableNames = (await Service.ConnectToDatabase(ConnectionString)).ToList();
         TableNames = ApplyFilter(AllTableNames, TableFilter);
-        AllColumnNames = new List<string>();
+        AllColumnNames = new List<ColumnInfo>();
         ColumnNames = AllColumnNames;
         SelectedTable = "";
-        SelectedColumn = "";
+        ClearSelectedColumn();
     }
 
     private async Task TableSelected(string tableName)
     {
         SelectedTable = tableName;
-        SelectedColumn = "";
+        ClearSelectedColumn();
         AllColumnNames = (await Service.GetColumns(tableName, ConnectionString)).ToList();
         ColumnNames = ApplyFilter(AllColumnNames, ColumnFilter);
     }
@@ -302,9 +330,25 @@
             ? names.ToList()
             : names.Where(_ => _.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
 
-    private void ColumnSelected(string columnName)
+    private static IEnumerable<ColumnInfo> ApplyFilter(IEnumerable<ColumnInfo> columns, string filter) =>
+        string.IsNullOrWhiteSpace(filter)
+            ? columns.ToList()
+            : columns.Where(_ => _.Name.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private void ColumnSelected(ColumnInfo column)
     {
-        SelectedColumn = columnName;
+        SelectedColumn = column.Name;
+        SelectedColumnInfo = column;
+        BeforeAnonymize = "";
+        AfterAnonymize = "";
+    }
+
+    private void ClearSelectedColumn()
+    {
+        SelectedColumn = "";
+        SelectedColumnInfo = null;
+        BeforeAnonymize = "";
+        AfterAnonymize = "";
     }
 
     private async Task ShowExampleAsync()
@@ -317,19 +361,24 @@
         }
         catch (Exception e)
         {
-            MessageService.SendMessage(e.ToString());
+            MessageService.SendMessage(e.Message);
         }
     }
 
     private void AddToReplaceList()
     {
+        if (IsAddDisabled)
+        {
+            return;
+        }
         if (!ReplaceObjects.Any(_ => _.ColumnName == SelectedColumn && _.TableName == SelectedTable))
         {
             ReplaceObjects.Add(new ReplaceObject
             {
                 ColumnName = SelectedColumn,
                 ReplaceType = SelectedReplaceType,
-                TableName = SelectedTable
+                TableName = SelectedTable,
+                ReplaceEmptyValues = ReplaceEmptyValues
             });
         }
     }
@@ -356,7 +405,7 @@
         {
             ShowLoading = true;
             await InvokeAsync(() => StateHasChanged());
-            var succeeded = await Service.ExecuteReplace(ReplaceObjects, ConnectionString);
+            var succeeded = await Service.ExecuteReplace(ReplaceObjects, ConnectionString, _cancellation.Token);
             if (succeeded)
             {
                 // Replace the list rather than clearing it, so a loaded config is left untouched.
@@ -366,7 +415,7 @@
         }
         catch (Exception e)
         {
-            MessageService.SendMessage(e.ToString());
+            MessageService.SendMessage(e.Message);
         }
         finally
         {
@@ -377,8 +426,16 @@
 
     private async Task UpdateUI(object sender, MessageEventArgs args)
     {
-        StatusMessage = args.Message;
-        await InvokeAsync(() => StateHasChanged());
+        await InvokeAsync(() =>
+        {
+            StatusMessage = args.Message;
+            MessageLog.Insert(0, $"{DateTime.Now:HH:mm:ss} {args.Message}");
+            if (MessageLog.Count > MaxLogMessages)
+            {
+                MessageLog.RemoveAt(MessageLog.Count - 1);
+            }
+            StateHasChanged();
+        });
         if (!ShowLoading)
         {
             await Task.Delay(TimeSpan.FromSeconds(3));
@@ -496,4 +553,11 @@
         var result = await modal.Result;
     }
 
+    public void Dispose()
+    {
+        MessageService.MessageReceived -= UpdateUI;
+        // Stops a running replace (and rolls it back) if the user closes the page.
+        _cancellation.Cancel();
+        _cancellation.Dispose();
+    }
 }

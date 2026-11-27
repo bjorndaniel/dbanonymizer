@@ -327,3 +327,21 @@ table tbody td a:hover {
   padding-left: 2px;
   font-weight: bold;
 }
+
+.column-type {
+  color: #a0a0a0;
+}
+
+.column-not-text {
+  opacity: 0.5;
+}
+
+.message-log {
+  max-height: 12rem;
+  overflow-y: auto;
+  text-align: left;
+}
+
+.message-log summary {
+  cursor: pointer;
+}

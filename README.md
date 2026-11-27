@@ -8,7 +8,7 @@ Typical use: you copy a production database to a test or development environment
 
 A published version is available at **https://anonymizer.azurewebsites.net**. It runs on Azure's free tier, so the first load after a quiet period can take a few seconds while the app wakes up.
 
-Random person data comes from the free [randomuser.me](https://randomuser.me/) API.
+Random person data is generated locally with [Bogus](https://github.com/bchavez/Bogus), so no external service is called and there is no limit on the number of rows. Personal numbers come from Skatteverket's official list of test personal numbers, so they are valid but never belong to a real person.
 
 ---
 
@@ -28,6 +28,7 @@ Random person data comes from the free [randomuser.me](https://randomuser.me/) A
 - [Saving and loading configurations](#saving-and-loading-configurations)
 - [Requirements and limitations](#requirements-and-limitations)
 - [Running locally](#running-locally)
+- [Running the tests](#running-the-tests)
 - [Project structure](#project-structure)
 - [Deployment](#deployment)
 - [License](#license)
@@ -39,15 +40,17 @@ Random person data comes from the free [randomuser.me](https://randomuser.me/) A
 1. You connect with a SQL Server connection string.
 2. You build a **replace list**: a set of `table + column + replace type` entries, for example `dbo.Customers.Email → Email`.
 3. When you click **Execute**, the application:
-   - counts the rows in every table on the list,
-   - fetches enough random people from randomuser.me to cover the largest table (in batches of up to 5 000),
-   - looks up the primary key of each table,
-   - reads every row and builds one `UPDATE ... WHERE <primary key> = <value>` statement per row, using a new random person for each row,
-   - runs all the statements against the database in batches, inside **one transaction**.
+   - checks every entry against the database schema, and skips (with a message) columns that don't exist, aren't text columns or are computed,
+   - starts **one transaction** for the whole run,
+   - for each table: locks it, counts its rows, generates one random person per row and bulk copies them into a temporary table,
+   - updates the table with **one set-based `UPDATE`** that numbers the rows and joins them to the generated people,
+   - commits when every table is done.
 
-Every row gets its own random value, so the data stays varied. It is not one placeholder repeated everywhere.
+Every row gets its own random value, so the data stays varied. It is not one placeholder repeated everywhere. Generated e-mail addresses, usernames and personal numbers are unique, so they work with unique indexes.
 
-Columns in the same table get their values from the same random person for each row. So if you anonymize `FirstName`, `LastName` and `Email` in one table, a row becomes `Emma`, `Johnson` and `emma.johnson@nomail.com`, not three unrelated people.
+Columns in the same table get their values from the same random person for each row, even when they have different *values to keep*. So if you anonymize `FirstName`, `LastName` and `Email` in one table, a row becomes `Emma`, `Johnson` and `emma.johnson@example.com`, not three unrelated people.
+
+Because rows are matched by number rather than by primary key, tables without a primary key, or with a composite one, work too.
 
 ---
 
@@ -60,14 +63,13 @@ Columns in the same table get their values from the same random person for each 
 You will need:
 
 - A Microsoft SQL Server database (on-premises, in a container, or Azure SQL).
-- A login with permission to `SELECT` and `UPDATE` the target tables and to read `INFORMATION_SCHEMA`.
-- Internet access from wherever the app runs, so it can call `https://randomuser.me/api/`.
+- A login with permission to `SELECT` and `UPDATE` the target tables, to read `INFORMATION_SCHEMA` and to create temporary tables (any login can).
 
 ---
 
 ## Using the application
 
-The screen has four panels from left to right: **Tables**, **Columns**, **Replace settings** and **Selected** (the replace list). The buttons at the top are **Connect**, **Execute**, **Save config** and **Load config**. Status and error messages appear under the top row and in the footer.
+The screen has four panels from left to right: **Tables**, **Columns**, **Replace settings** and **Selected** (the replace list). The buttons at the top are **Connect**, **Execute**, **Save config** and **Load config**. The latest status message appears under the top row and in the footer. Open **Messages** under the status line to see all messages from this session, including warnings about skipped columns.
 
 ### 1. Connect to the database
 
@@ -85,6 +87,7 @@ Then click **Connect** or press **Enter**. The status line shows `Connecting...`
 
 - Click a table in the **Tables** panel. It is highlighted and its columns are listed in the **Columns** panel.
 - Click the column you want to anonymize. It is highlighted and shown under **Selected column** in the Replace settings panel.
+- Each column shows its data type, for example `nvarchar(50)`. Columns that can't be anonymized (non-text and computed columns) are dimmed, and the **+** button stays disabled for them.
 
 Each panel has a filter box for large databases:
 
@@ -95,6 +98,8 @@ Each panel has a filter box for large databases:
 ### 3. Choose a replace type
 
 In **Replace settings**, open the **Select replace type** dropdown and pick the kind of data to generate. The choice is shown under **Selected replace type**. See [Replace types](#replace-types) for what each option produces.
+
+By default, rows where the column is `NULL` or empty keep that value, so optional fields stay optional. Tick **Also fill empty (NULL) values** before adding the column if you want those rows to get a generated value too. Entries with this option show `+empty` in the **Selected** panel.
 
 ### 4. Preview the result (optional)
 
@@ -141,15 +146,14 @@ When the replace list is complete:
 2. Click the red **Execute** button.
 3. Confirm the browser prompt *"Execute replacements in database?"*.
 
-A loading animation is shown while the application works. Progress messages such as `Starting replacements for <column>` appear in the status line. When it is done, you will see `Finished database replacements.` and the replace list is cleared.
+A loading animation is shown while the application works. Progress messages such as `Generating 1200 values for dbo.Customers...` and `Anonymized FirstName, Email in dbo.Customers (1200 rows).` appear in the status line and under **Messages**. When it is done, you will see `Finished database replacements.` and the replace list is cleared.
 
 - If you cancel the confirmation, nothing happens and your replace list is kept.
-- If an error occurs, all changes are rolled back, you will see `An error occurred, all changes were rolled back.` plus the error, and your replace list is kept so you can fix the problem and try again.
-- Columns in tables without a primary key, or with a composite primary key, are skipped with a message. The other columns are still processed.
+- If an error occurs, all changes are rolled back, you will see `An error occurred, all changes were rolled back: <error>`, and your replace list is kept so you can fix the problem and try again.
+- Entries that can't be run (missing table or column, non-text or computed column) are skipped with a message. The other columns are still processed.
+- If you close the page while a run is in progress, the run is cancelled and rolled back.
 
-Large tables can take a while. The application fetches random data in batches and sends the `UPDATE` statements in batches of 500.
-
-If you see `COULD NOT CONTACT API, PLEASE TRY AGAIN!`, randomuser.me could not be reached or returned errors. The app retries several times before giving up, so try again later.
+Each table is updated with a single statement, so even large tables are fast. Commands have no timeout.
 
 ---
 
@@ -157,16 +161,18 @@ If you see `COULD NOT CONTACT API, PLEASE TRY AGAIN!`, randomuser.me could not b
 
 | Replace type | Badge in list | Example output | Notes |
 |---|---|---|---|
-| **Email** | ✉ envelope icon | `emma.johnson@nomail.com` | Always uses the `@nomail.com` domain |
+| **Email** | ✉ envelope icon | `emma.johnson@example.com` | Always uses the reserved `@example.com` domain, so mail can never reach anyone. Lower-case ASCII. A number is added when needed to keep addresses unique (`emma.johnson2@example.com`). |
 | **First and last name** | `F&L` | `Emma Johnson` | Separated by a space |
 | **First name** | `F` | `Emma` | |
 | **Last name** | `L` | `Johnson` | |
-| **Personal number (yyyymmdd-xxxx)** | 💳 card icon | `19840312-0718` | Swedish-style format. The date is a random birth date, the last four digits are random (`0000`–`9999`). It is **not** a valid checksum number. |
-| **Phonenumber** | ☎ phone icon | `(272) 790-0888` | Format depends on the random person's nationality |
-| **Username** | 👤 person icon | `bluefrog482` | From randomuser.me |
+| **Personal number (yyyymmdd-xxxx)** | 💳 card icon | `19300101-6595` | Taken from [Skatteverket's official test personal numbers](https://skatteverket.entryscape.net/rowstore/dataset/b4de7df7-63c0-4e7e-bb59-1f156a591763) (birth years 1930–2019, about 31 800 numbers). They have a valid check digit, so applications that validate them accept them, but they are never assigned to real people. They are unique until the list runs out; a table with more rows gets repeats, and you will see a message about it. |
+| **Phonenumber** | ☎ phone icon | `(473) 847-4165` | US-style; the format varies (`905-994-8126`, `420.265.0348`, ...) |
+| **Username** | 👤 person icon | `emma_johnson16` | Lower-case ASCII, unique |
 | **Firstname.Lastname** | `F.L` | `Emma.Johnson` | Handy for login names or display names |
 
-Names may include accented or non-Latin characters, because randomuser.me returns people of many nationalities. Make sure your columns can store Unicode (`nvarchar`) if that matters.
+Names are English-locale names from Bogus. E-mail addresses and usernames are always plain ASCII.
+
+If a column is shorter than the generated value, the value is cut to fit, and you get a message about it before the run. Cut e-mail addresses or usernames may no longer be unique.
 
 ---
 
@@ -203,17 +209,21 @@ A saved config looks like this:
       "TableName": "dbo.Customers",
       "ColumnName": "Email",
       "ReplaceType": "Email",
+      "ReplaceEmptyValues": false,
       "ValuesToKeep": [ { "Value": "admin@mycompany.com" } ]
     },
     {
       "TableName": "dbo.Customers",
       "ColumnName": "FullName",
       "ReplaceType": "First and last name",
+      "ReplaceEmptyValues": true,
       "ValuesToKeep": []
     }
   ]
 }
 ```
+
+Configs saved before `ReplaceEmptyValues` existed load with it set to `false`, so empty values are kept.
 
 ---
 
@@ -222,13 +232,14 @@ A saved config looks like this:
 Check these before running against your database:
 
 - **SQL Server only.** The app uses `Microsoft.Data.SqlClient`. Other database engines are not supported.
-- **Each table needs a single-column primary key.** Rows are updated by primary key. Integer (`tinyint`, `smallint`, `int`, `bigint`, `decimal`), text (`char`, `varchar`, `nchar`, `nvarchar`) and `uniqueidentifier` keys are supported. Tables without a primary key, or with a composite primary key, are skipped.
-- **Target columns should be text columns** (`varchar`, `nvarchar`, `char`, ...). The generated values are strings, so numeric or date columns will cause an error, and the whole run is rolled back.
-- **Column length:** the generated value must fit in the column. For example, a personal number needs 13 characters. Values that are too long cause a SQL truncation error, and the whole run is rolled back.
-- **NULL values are also replaced.** Every row that is not in *values to keep* gets a new value.
+- **Any table works**, with or without a primary key.
+- **Only text columns** (`char`, `varchar`, `nchar`, `nvarchar`, `text`, `ntext`) can be anonymized. Other columns, and computed columns, are skipped with a message.
+- **Column length:** values longer than the column are cut to fit. A personal number needs 13 characters.
+- **NULL and empty values are kept** unless you tick *Also fill empty (NULL) values*.
 - **Values to keep** must match exactly. The comparison follows the column's collation, which is usually case-insensitive.
-- **Triggers and constraints** on the target tables run as usual for every `UPDATE`. Unique constraints may, in rare cases, conflict with generated values.
-- **One big transaction.** On very large tables the transaction can grow the transaction log and hold locks on the tables until it finishes. Run it when nobody else is using the database.
+- **Triggers and constraints** on the target tables run as usual. A failing constraint rolls back the whole run.
+- **Old values can survive elsewhere.** System-versioned (temporal) tables keep the old values in their history table, and audit triggers, change data capture and backups may hold copies too. Clean those up separately.
+- **One big transaction, with table locks.** Each table is locked exclusively from the moment it is processed until the run finishes. On very large tables the transaction can grow the transaction log. Run it when nobody else is using the database.
 
 ---
 
@@ -273,6 +284,25 @@ dotnet publish src/DBAnonymizer.csproj -c Release -o ./published
 
 ---
 
+## Running the tests
+
+```bash
+dotnet test --project tests/DBAnonymizer.Tests
+```
+
+The unit tests need nothing else. The integration tests run the anonymizer against a real SQL Server:
+
+- On Windows they use **LocalDB** (`(localdb)\MSSQLLocalDB`, installed with Visual Studio) when it is available, and are skipped otherwise.
+- To use another server, set `DBANONYMIZER_TEST_SQL` to a connection string. The tests then fail, rather than skip, if the server can't be reached. For example, with the Docker container above:
+
+```bash
+DBANONYMIZER_TEST_SQL="Server=localhost,1433;User ID=sa;Password=Your_password123;TrustServerCertificate=True" dotnet test --project tests/DBAnonymizer.Tests
+```
+
+Each run creates a temporary database and drops it afterwards. The GitHub Actions workflow runs all tests against a SQL Server service container before deploying.
+
+---
+
 ## Project structure
 
 ```
@@ -284,25 +314,29 @@ src/
 │   ├── SaveModal.razor          # "Save config" dialog
 │   └── ItemsToKeepModal.razor   # "Values to keep" dialog
 ├── Data/
-│   ├── AnonymizerService.cs     # DB access, randomuser.me calls, UPDATE generation
-│   ├── ReplaceObject.cs         # Replace list entry + values to keep
+│   ├── AnonymizerService.cs     # DB access: schema lookup, bulk copy, running the updates
+│   ├── ReplacePlan.cs           # Checks the replace list against the schema, builds the SQL
+│   ├── FakePersonGenerator.cs   # Random people (Bogus), unique e-mails/usernames
+│   ├── TestPersonalNumbers.txt  # Skatteverket's test personal numbers (embedded resource)
+│   ├── ReplaceTypes.cs          # The replace types and their values
+│   ├── ColumnInfo.cs            # Column name, type and length
+│   ├── ReplaceObject.cs         # Replace list entry + values to keep, SQL quoting helpers
 │   ├── SaveConfig.cs            # Saved configuration models
-│   ├── RandomUserClasses.cs     # JSON models for randomuser.me
-│   └── MessageService.cs        # Status messages to the UI
-├── Utilities/
-│   └── AutoNumberToStringConverter.cs
+│   └── MessageService.cs        # Status messages to the UI (one per user session)
 ├── Shared/MainLayout.razor      # Layout and footer status line
 ├── Startup.cs / Program.cs      # ASP.NET Core / Blazor Server setup
 └── wwwroot/                     # Bootstrap, icons, CSS, JS
+tests/
+└── DBAnonymizer.Tests/          # xUnit unit tests + SQL Server integration tests
 ```
 
-**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4, Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), Microsoft.Data.SqlClient.
+**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4, Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), [Bogus](https://github.com/bchavez/Bogus), Microsoft.Data.SqlClient, xUnit v3.
 
 ---
 
 ## Deployment
 
-Every push to `main` runs the GitHub Actions workflow [`.github/workflows/main_anonymizer.yml`](.github/workflows/main_anonymizer.yml). It builds and publishes the app with .NET 10 and deploys it to the Azure Web App `anonymizer`, using the publish profile stored in the `AZUREAPPSERVICE_PUBLISHPROFILE` repository secret. You can also start it manually with *workflow_dispatch*.
+Every push to `main` runs the GitHub Actions workflow [`.github/workflows/main_anonymizer.yml`](.github/workflows/main_anonymizer.yml). It builds the app, runs the tests against a SQL Server container, and publishes the app with .NET 10 and deploys it to the Azure Web App `anonymizer`, using the publish profile stored in the `AZUREAPPSERVICE_PUBLISHPROFILE` repository secret. You can also start it manually with *workflow_dispatch*.
 
 The Azure setup:
 

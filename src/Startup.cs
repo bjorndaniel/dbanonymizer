@@ -18,8 +18,8 @@ public class Startup
         services.AddBlazoredLocalStorage();
         services.AddMediaQueryService();
         services.AddScoped<AnonymizerService>();
-        services.AddSingleton<MessageService>();
-        services.AddHttpClient();
+        // Scoped: one per Blazor circuit, so status messages only reach the user they belong to.
+        services.AddScoped<MessageService>();
     }
 
     // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.

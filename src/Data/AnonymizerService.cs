@@ -2,29 +2,26 @@ namespace DBAnonymizer
 {
     public class AnonymizerService
     {
-        private const int UpdateBatchSize = 500;
+        private const int BulkCopyBatchSize = 10_000;
+
+        private const string ColumnsQuery = @"SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH,
+                    CAST(ISNULL(COLUMNPROPERTY(OBJECT_ID(QUOTENAME(TABLE_SCHEMA) + '.' + QUOTENAME(TABLE_NAME)), COLUMN_NAME, 'IsComputed'), 0) AS bit)
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table
+                ORDER BY ORDINAL_POSITION;";
+
         private readonly MessageService _messageService;
-        private readonly IHttpClientFactory _clientFactory;
-        private readonly Random _random;
-        private string _randomUserUrl = "https://randomuser.me/api/";
-        private readonly string _primaryKeyCommand = @"SELECT KU.COLUMN_NAME
-                                                 FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS TC
-                                                 INNER JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE AS KU
-                                                     ON TC.CONSTRAINT_TYPE = 'PRIMARY KEY'
-                                                     AND TC.CONSTRAINT_NAME = KU.CONSTRAINT_NAME
-                                                     AND TC.CONSTRAINT_SCHEMA = KU.CONSTRAINT_SCHEMA
-                                                 WHERE KU.TABLE_SCHEMA = @schema AND KU.TABLE_NAME = @table
-                                                 ORDER BY KU.ORDINAL_POSITION;";
-        public AnonymizerService(MessageService messageService, IHttpClientFactory clientFactory)
+
+        public AnonymizerService(MessageService messageService)
         {
             _messageService = messageService;
-            _clientFactory = clientFactory;
-            _random = new Random();
         }
+
+        /// <summary>Creates the generator for each run. Tests can replace it to get repeatable data.</summary>
+        public Func<FakePersonGenerator> GeneratorFactory { get; init; } = () => new FakePersonGenerator();
 
         public async Task<IEnumerable<string>> ConnectToDatabase(string connectionString)
         {
-            DataTable table = null!;
             try
             {
                 if (string.IsNullOrEmpty(connectionString))
@@ -33,6 +30,7 @@ namespace DBAnonymizer
                     return new List<string>();
                 }
                 _messageService.SendMessage("Connecting...");
+                DataTable table;
                 using (var connection = new SqlConnection(connectionString))
                 {
                     await connection.OpenAsync().ConfigureAwait(false);
@@ -48,268 +46,200 @@ namespace DBAnonymizer
             }
             catch (Exception e)
             {
-                _messageService.SendMessage(e.ToString());
+                _messageService.SendMessage($"Could not connect: {e.Message}");
             }
             return new List<string>();
         }
 
         /// <summary>
-        /// Replaces the values for all columns in the list. All updates run in a single
-        /// transaction, so either every change is saved or none is.
+        /// Replaces the values for all columns in the list. Each table is updated with one
+        /// set-based UPDATE, and all tables run in a single transaction, so either every
+        /// change is saved or none is.
         /// </summary>
         /// <returns>true if the replacements were committed, otherwise false.</returns>
-        public async Task<bool> ExecuteReplace(List<ReplaceObject> replaceObjects, string connectionString)
+        public async Task<bool> ExecuteReplace(IReadOnlyList<ReplaceObject> replaceObjects, string connectionString, CancellationToken cancellationToken = default)
         {
-            var maxRowCount = 0;
-            if (replaceObjects == null || !replaceObjects.Any())
+            if (replaceObjects == null || replaceObjects.Count == 0)
             {
                 _messageService.SendMessage("Nothing to replace!");
                 return false;
             }
-            foreach (var replacer in replaceObjects)
+
+            await using var connection = new SqlConnection(connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            var columnsByTable = new Dictionary<string, IReadOnlyList<ColumnInfo>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tableName in replaceObjects.Select(x => x.TableName).Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                using (var connection = new SqlConnection(connectionString))
-                using (var countCommand = new SqlCommand($"SELECT COUNT(*) FROM {replacer.TableNameToSql()}", connection))
-                {
-                    await connection.OpenAsync().ConfigureAwait(false);
-                    var rows = (int)(await countCommand.ExecuteScalarAsync().ConfigureAwait(false) ?? 0);
-                    if (maxRowCount < rows)
-                    {
-                        maxRowCount = rows;
-                    }
-                }
+                columnsByTable[tableName] = await GetColumnInfos(connection, tableName, cancellationToken).ConfigureAwait(false);
             }
-            var names = new List<Person>();
-            if (maxRowCount > 5000)
+
+            var (plans, warnings) = ReplacePlanner.CreatePlans(replaceObjects, columnsByTable);
+            foreach (var warning in warnings)
             {
-                while (names.Count < maxRowCount)
-                {
-                    var batch = await GetNames(5000).ConfigureAwait(false);
-                    if (!batch.Any())
-                    {
-                        break;
-                    }
-                    names.AddRange(batch);
-                }
+                _messageService.SendMessage(warning);
             }
-            else
+            if (plans.Count == 0)
             {
-                names = await GetNames(Math.Max(maxRowCount, 1)).ConfigureAwait(false);
-            }
-            if (!names.Any())
-            {
-                _messageService.SendMessage("COULD NOT CONTACT API, PLEASE TRY AGAIN!");
+                _messageService.SendMessage("Nothing to replace: none of the columns in the list can be anonymized.");
                 return false;
             }
-            var commands = new List<string>();
-            foreach (var replacer in replaceObjects)
-            {
-                var pkColumns = await GetPrimaryKeyColumns(replacer.SchemaName, replacer.TableNameWithoutSchema, connectionString).ConfigureAwait(false);
-                if (pkColumns.Count == 0)
-                {
-                    _messageService.SendMessage($"Skipping {replacer.TableName}.{replacer.ColumnName}: the table has no primary key.");
-                    continue;
-                }
-                if (pkColumns.Count > 1)
-                {
-                    _messageService.SendMessage($"Skipping {replacer.TableName}.{replacer.ColumnName}: composite primary keys are not supported.");
-                    continue;
-                }
-                var pkColumn = SqlHelper.QuoteName(pkColumns[0]);
-                var column = replacer.ColumnNameToSql();
-                var keepValues = replacer.ValuesToKeep
-                    .Where(x => !string.IsNullOrEmpty(x.Value))
-                    .Select(x => SqlHelper.QuoteString(x.Value))
-                    .ToList();
-                var toKeep = keepValues.Any()
-                    ? $" AND ({column} IS NULL OR {column} NOT IN ({string.Join(",", keepValues)}))"
-                    : string.Empty;
 
-                // The counter restarts for every column, so columns in the same table
-                // (e.g. first name and email) get values from the same random person per row.
-                int counter = 0;
-                _messageService.SendMessage($"Starting replacements for {replacer.ColumnName}");
-                using (var connection = new SqlConnection(connectionString))
-                using (var command = new SqlCommand($"SELECT {pkColumn} FROM {replacer.TableNameToSql()} WHERE 1=1{toKeep} ORDER BY {pkColumn}", connection))
+            var generator = GeneratorFactory();
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                foreach (var plan in plans)
                 {
-                    await connection.OpenAsync().ConfigureAwait(false);
-                    using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-                    while (await reader.ReadAsync().ConfigureAwait(false))
-                    {
-                        if (counter >= names.Count)
-                        {
-                            names.AddRange(await GetNames(200).ConfigureAwait(false));
-                            if (counter >= names.Count)
-                            {
-                                _messageService.SendMessage("COULD NOT CONTACT API, PLEASE TRY AGAIN!");
-                                return false;
-                            }
-                        }
-                        var primaryKey = FormatSqlValue(reader.GetValue(0));
-                        var newValue = GenerateValue(replacer.ReplaceType, names[counter]);
-                        if (newValue == null)
-                        {
-                            break;
-                        }
-                        commands.Add($"UPDATE {replacer.TableNameToSql()} SET {column} = {SqlHelper.QuoteString(newValue)} WHERE {pkColumn} = {primaryKey}");
-                        counter++;
-                    }
+                    var rows = await AnonymizeTable(connection, transaction, plan, generator, cancellationToken).ConfigureAwait(false);
+                    _messageService.SendMessage($"Anonymized {string.Join(", ", plan.Columns.Select(c => c.Column.Name))} in {plan.TableName} ({rows} rows).");
                 }
+                await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
-
-            _messageService.SendMessage($"Running {commands.Count} updates...");
-            using (var connection = new SqlConnection(connectionString))
+            catch (Exception e)
             {
-                await connection.OpenAsync().ConfigureAwait(false);
-                using var transaction = (SqlTransaction)await connection.BeginTransactionAsync().ConfigureAwait(false);
                 try
                 {
-                    foreach (var batch in commands.Chunk(UpdateBatchSize))
-                    {
-                        using var replaceCommand = new SqlCommand(string.Join(";\n", batch), connection, transaction);
-                        await replaceCommand.ExecuteNonQueryAsync().ConfigureAwait(false);
-                    }
-                    await transaction.CommitAsync().ConfigureAwait(false);
+                    await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                 }
-                catch
+#pragma warning disable CA1031 // The original error is the one worth reporting.
+                catch (Exception)
+#pragma warning restore CA1031
                 {
-                    await transaction.RollbackAsync().ConfigureAwait(false);
-                    _messageService.SendMessage("An error occurred, all changes were rolled back.");
-                    throw;
+                    // A broken connection rolls the transaction back on the server anyway.
                 }
+                _messageService.SendMessage(e is OperationCanceledException
+                    ? "Cancelled, all changes were rolled back."
+                    : $"An error occurred, all changes were rolled back: {e.Message}");
+                return false;
             }
             _messageService.SendMessage("Finished database replacements.");
             return true;
         }
 
-        public async Task<IEnumerable<string>> GetColumns(string selectedTable, string connectionString)
+        public async Task<IReadOnlyList<ColumnInfo>> GetColumns(string selectedTable, string connectionString)
         {
             _messageService.SendMessage("Connecting...");
             try
             {
-                using (var connection = new SqlConnection(connectionString))
-                {
-                    await connection.OpenAsync().ConfigureAwait(false);
-                    var parts = selectedTable.Split(".");
-                    var columnRestrictions = new string[4];
-                    if (parts.Length > 1)
-                    {
-                        columnRestrictions[1] = parts.First();
-                    }
-                    columnRestrictions[2] = parts.Last();
-                    _messageService.SendMessage($"Fetching columns for table {selectedTable}");
-                    var columns = await connection.GetSchemaAsync("Columns", columnRestrictions).ConfigureAwait(false);
-                    var result = new List<string>();
-                    foreach (DataRow row in columns.Rows)
-                    {
-                        result.Add(row["COLUMN_NAME"]?.ToString() ?? "");
-                    }
-                    return result;
-                }
+                await using var connection = new SqlConnection(connectionString);
+                await connection.OpenAsync().ConfigureAwait(false);
+                _messageService.SendMessage($"Fetching columns for table {selectedTable}");
+                return await GetColumnInfos(connection, selectedTable, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception e)
             {
-                _messageService.SendMessage(e.ToString());
+                _messageService.SendMessage($"Could not fetch columns: {e.Message}");
             }
-            return new List<string>();
+            return Array.Empty<ColumnInfo>();
         }
 
         public async Task<(string before, string after)> ShowExample(string selectedReplaceType, string selectedColumn, string selectedTable, string connectionString)
         {
-            var names = await GetNames(1).ConfigureAwait(false);
+            var after = ReplaceTypes.GetValue(selectedReplaceType, GeneratorFactory().Next()) ?? "";
             var before = "";
-            if (!names.Any())
-            {
-                _messageService.SendMessage("COULD NOT CONTACT API, PLEASE TRY AGAIN!");
-                return ("", "");
-            }
-            var after = GenerateValue(selectedReplaceType, names[0]) ?? "";
-
-            var table = string.Join(".", selectedTable.Split(".").Select(SqlHelper.QuoteName));
+            var table = SqlHelper.QuoteTableName(selectedTable);
             var column = SqlHelper.QuoteName(selectedColumn);
-            using (var connection = new SqlConnection(connectionString))
-            using (var command = new SqlCommand($"SELECT TOP 1 {column} FROM {table} WHERE {column} IS NOT NULL AND CAST({column} AS nvarchar(max)) <> ''", connection))
+            await using var connection = new SqlConnection(connectionString);
+            using var command = new SqlCommand($"SELECT TOP 1 {column} FROM {table} WHERE {column} IS NOT NULL AND CAST({column} AS nvarchar(max)) <> ''", connection);
+            await connection.OpenAsync().ConfigureAwait(false);
+            using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+            if (await reader.ReadAsync().ConfigureAwait(false))
             {
-                await connection.OpenAsync().ConfigureAwait(false);
-                using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
-                if (await reader.ReadAsync().ConfigureAwait(false))
-                {
-                    before = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "";
-                }
+                before = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "";
             }
             return (before, after);
         }
 
-        private string? GenerateValue(string replaceType, Person person) => replaceType switch
+        /// <summary>The rows bulk copied into the temporary table: a row number plus one value per fake column.</summary>
+        public static DataTable CreateFakeRows(TablePlan plan, IEnumerable<FakePerson> people, long firstRowNumber)
         {
-            "Email" => $"{person.name.first}.{person.name.last}@nomail.com",
-            "First name" => person.name.first,
-            "Last name" => person.name.last,
-            "First and last name" => $"{person.name.first} {person.name.last}",
-            "Username" => person.login.username,
-            "Phonenumber" => person.phone,
-            "Personal number (yyyymmdd-xxxx)" => $"{person.dob.date:yyyyMMdd}-{_random.Next(0, 10000):D4}",
-            "Firstname.Lastname" => $"{person.name.first}.{person.name.last}",
-            _ => null
-        };
-
-        /// <summary>Formats a primary key value as a SQL literal.</summary>
-        private static string FormatSqlValue(object value) => value switch
-        {
-            byte or short or int or long or decimal => Convert.ToString(value, CultureInfo.InvariantCulture)!,
-            _ => SqlHelper.QuoteString(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "")
-        };
-
-        private async Task<List<string>> GetPrimaryKeyColumns(string schema, string tableName, string connectionString)
-        {
-            var result = new List<string>();
-            using (var connection = new SqlConnection(connectionString))
-            using (var primaryKeyCommand = new SqlCommand(_primaryKeyCommand, connection))
+            var table = new DataTable();
+            table.Columns.Add("rn", typeof(long));
+            foreach (var fakeColumn in plan.FakeColumns)
             {
-                primaryKeyCommand.Parameters.AddWithValue("@schema", schema);
-                primaryKeyCommand.Parameters.AddWithValue("@table", tableName);
-                await connection.OpenAsync().ConfigureAwait(false);
-                using var reader = await primaryKeyCommand.ExecuteReaderAsync().ConfigureAwait(false);
-                while (await reader.ReadAsync().ConfigureAwait(false))
+                table.Columns.Add(fakeColumn.Name, typeof(string));
+            }
+            var rowNumber = firstRowNumber;
+            foreach (var person in people)
+            {
+                var row = table.NewRow();
+                row[0] = rowNumber++;
+                for (var i = 0; i < plan.FakeColumns.Count; i++)
                 {
-                    result.Add(reader.GetString(0));
+                    row[i + 1] = ReplaceTypes.GetValue(plan.FakeColumns[i].ReplaceType, person) ?? "";
                 }
+                table.Rows.Add(row);
+            }
+            return table;
+        }
+
+        private async Task<long> AnonymizeTable(SqlConnection connection, SqlTransaction transaction, TablePlan plan, FakePersonGenerator generator, CancellationToken cancellationToken)
+        {
+            long rowCount;
+            using (var countCommand = CreateCommand(connection, transaction, ReplaceSqlBuilder.LockAndCount(plan)))
+            {
+                rowCount = (long)(await countCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0L);
+            }
+            if (rowCount == 0)
+            {
+                return 0;
+            }
+
+            if (rowCount > FakePersonGenerator.TestPersonalNumbers.Count && plan.FakeColumns.Any(c => c.ReplaceType == ReplaceTypes.PersonalNumber))
+            {
+                _messageService.SendMessage($"{plan.TableName} has more rows than there are test personal numbers ({FakePersonGenerator.TestPersonalNumbers.Count}), so some personal numbers will repeat.");
+            }
+            _messageService.SendMessage($"Generating {rowCount} values for {plan.TableName}...");
+            await ExecuteNonQuery(connection, transaction, ReplaceSqlBuilder.DropFakeTable() + ReplaceSqlBuilder.CreateFakeTable(plan), cancellationToken).ConfigureAwait(false);
+            using (var bulkCopy = new SqlBulkCopy(connection, SqlBulkCopyOptions.Default, transaction)
+            {
+                DestinationTableName = ReplaceSqlBuilder.FakeTable,
+                BulkCopyTimeout = 0
+            })
+            {
+                long nextRowNumber = 1;
+                foreach (var chunk in generator.Generate(rowCount).Chunk(BulkCopyBatchSize))
+                {
+                    using var rows = CreateFakeRows(plan, chunk, nextRowNumber);
+                    await bulkCopy.WriteToServerAsync(rows, cancellationToken).ConfigureAwait(false);
+                    nextRowNumber += chunk.Length;
+                }
+            }
+
+            _messageService.SendMessage($"Updating {plan.TableName}...");
+            await ExecuteNonQuery(connection, transaction, ReplaceSqlBuilder.BuildUpdate(plan), cancellationToken).ConfigureAwait(false);
+            await ExecuteNonQuery(connection, transaction, ReplaceSqlBuilder.DropFakeTable(), cancellationToken).ConfigureAwait(false);
+            return rowCount;
+        }
+
+        private static async Task<IReadOnlyList<ColumnInfo>> GetColumnInfos(SqlConnection connection, string tableName, CancellationToken cancellationToken)
+        {
+            var (schema, table) = SqlHelper.SplitTableName(tableName);
+            using var command = new SqlCommand(ColumnsQuery, connection);
+            command.Parameters.AddWithValue("@schema", schema);
+            command.Parameters.AddWithValue("@table", table);
+            var result = new List<ColumnInfo>();
+            using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                result.Add(new ColumnInfo(
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                    reader.GetBoolean(3)));
             }
             return result;
         }
 
-        private async Task<List<Person>> GetNames(int rows)
+        /// <summary>Commands get no timeout: a large table can take far longer than the default 30 seconds.</summary>
+        private static SqlCommand CreateCommand(SqlConnection connection, SqlTransaction transaction, string sql) =>
+            new(sql, connection, transaction) { CommandTimeout = 0 };
+
+        private static async Task ExecuteNonQuery(SqlConnection connection, SqlTransaction transaction, string sql, CancellationToken cancellationToken)
         {
-            var counter = 0;
-            while (counter < 50)
-            {
-                try
-                {
-                    var client = _clientFactory.CreateClient();
-                    var result = await client.GetAsync($"{_randomUserUrl}?results={rows}").ConfigureAwait(false);
-                    if (result.IsSuccessStatusCode)
-                    {
-                        var content = await result.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        var options = new JsonSerializerOptions
-                        {
-                            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                        };
-                        return JsonSerializer.Deserialize<RandomUserGeneratorResult>(content, options)?.results ?? new List<Person>();
-                    }
-                    else
-                    {
-                        counter++;
-                        await Task.Delay(_random.Next(1000, 2000) * _random.Next(1, 3)).ConfigureAwait(false);
-                    }
-                }
-#pragma warning disable CA1031 // Do not catch general exception types
-                catch (Exception)
-#pragma warning restore CA1031 // Do not catch general exception types
-                {
-                    counter++;
-                }
-            }
-            return new List<Person>();
+            using var command = CreateCommand(connection, transaction, sql);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }

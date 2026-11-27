@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @inject MessageService MessageService
+@implements IDisposable
 <MediaQueryList>
     <div class="cover-container d-flex h-100 p-3 mx-auto flex-column">
         @Body
@@ -24,9 +25,12 @@
         MessageService.MessageReceived += UpdateUI;
         base.OnInitialized();
     }
+
     private async Task UpdateUI(object sender, MessageEventArgs args)
     {
         StatusMessage = args.Message;
         await InvokeAsync(() => StateHasChanged());
     }
+
+    public void Dispose() => MessageService.MessageReceived -= UpdateUI;
 }

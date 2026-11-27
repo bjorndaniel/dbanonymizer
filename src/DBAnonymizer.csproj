@@ -12,9 +12,13 @@
     <None Remove="published\**" />
   </ItemGroup>
 <ItemGroup>
+  <EmbeddedResource Include="Data\TestPersonalNumbers.txt" LogicalName="DBAnonymizer.Data.TestPersonalNumbers.txt" />
+</ItemGroup>
+<ItemGroup>
   <PackageReference Include="Blazored.LocalStorage" Version="4.5.0" />
   <PackageReference Include="Blazored.Modal" Version="7.3.1" />
   <PackageReference Include="BlazorPro.BlazorSize" Version="9.0.0" />
+  <PackageReference Include="Bogus" Version="35.6.5" />
   <PackageReference Include="GlobalUsingsAnalyzer" Version="1.4.0">
     <PrivateAssets>all</PrivateAssets>
     <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
