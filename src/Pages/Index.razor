@@ -46,8 +46,8 @@
                     <div class="dropdown-item d-flex align-items-center">
                         <a href="#" class="flex-grow-1 text-reset config-load" @onclick:preventDefault
                            @onclick="@(() => LoadConfig(config))">@config.Name</a>
-                        <a href="#" class="ml-3 text-danger config-delete" title="Delete @config.Name" @onclick:preventDefault
-                           @onclick="@(async () => await DeleteConfig(config))"><i class="oi oi-trash"></i></a>
+                        <a href="#" class="ml-3 text-danger config-delete" title="Delete @config.Name" aria-label="Delete @config.Name" @onclick:preventDefault
+                           @onclick="@(async () => await DeleteConfig(config))"><i class="oi oi-trash" aria-hidden="true"></i></a>
                     </div>
                 }
                 @if (!SavedConfigs.Configs.Any())
@@ -97,20 +97,24 @@
             <div class="border h-100 p-1 table-responsive">
                 <h5>Tables</h5>
                 <div class="input-group mb-3">
-                    <input type="text" class="form-control" placeholder="Filter tables on enter" aria-label="Filter"
+                    <input type="text" class="form-control" placeholder="Filter tables on enter" aria-label="Filter tables"
                            @bind="@TableFilter" @onkeypress="FilterTables">
-                    <div class="input-group-append">
-                        <span class="input-group-text">
-                            <i class="oi oi-question-mark pb-2"></i>
-                        </span>
-                    </div>
                 </div>
                 <table class="table-dark table-striped table-hover w-100">
                     <tbody>
                     @foreach (var tableName in TableNames.OrderBy(_ => _))
                     {
                         <tr class="p-2 @(SelectedTable == tableName ? "row-selected" : "")">
-                            <td class="p-1" @onclick="@(async () => await TableSelected(tableName))">@tableName</td>
+                            <td class="p-0">
+                                <button type="button" class="list-item-button" aria-current="@(SelectedTable == tableName ? "true" : null)"
+                                        @onclick="@(async () => await TableSelected(tableName))">
+                                    @if (SelectedTable == tableName)
+                                    {
+                                        <i class="oi oi-check" aria-hidden="true"></i>
+                                    }
+                                    @tableName
+                                </button>
+                            </td>
                         </tr>
                     }
                     </tbody>
@@ -121,23 +125,25 @@
             <div class="border h-100 p-1 table-responsive">
                 <h5>Columns</h5>
                 <div class="input-group mb-3">
-                    <input type="text" class="form-control" placeholder="Filter columns on enter" aria-label="Filter"
+                    <input type="text" class="form-control" placeholder="Filter columns on enter" aria-label="Filter columns"
                            @bind="@ColumnFilter" @onkeypress="FilterColumns">
-                    <div class="input-group-append">
-                        <span class="input-group-text">
-                            <i class="oi oi-question-mark pb-2"></i>
-                        </span>
-                    </div>
                 </div>
                 <table class="table-dark table-striped table-hover w-100">
                     <tbody>
                     @foreach (var column in ColumnNames.OrderBy(_ => _.Name))
                     {
                         var canAnonymize = column.IsText && !column.IsComputed;
-                        <tr class="p-2 @(SelectedColumn == column.Name ? "row-selected" : "") @(canAnonymize ? "" : "column-not-text")"
-                            title="@(canAnonymize ? column.DisplayType : $"{column.DisplayType}: only text columns can be anonymized")">
-                            <td class="p-1 td-overflow" @onclick="@(() => ColumnSelected(column))">
-                                @column.Name <small class="column-type">@column.DisplayType</small>
+                        <tr class="p-2 @(SelectedColumn == column.Name ? "row-selected" : "") @(canAnonymize ? "" : "column-not-text")">
+                            <td class="p-0 td-overflow">
+                                <button type="button" class="list-item-button" aria-current="@(SelectedColumn == column.Name ? "true" : null)"
+                                        title="@(canAnonymize ? column.DisplayType : $"{column.DisplayType}: only text columns can be anonymized")"
+                                        @onclick="@(() => ColumnSelected(column))">
+                                    @if (SelectedColumn == column.Name)
+                                    {
+                                        <i class="oi oi-check" aria-hidden="true"></i>
+                                    }
+                                    @column.Name <small class="column-type">@column.DisplayType</small>
+                                </button>
                             </td>
                         </tr>
                     }
@@ -149,7 +155,7 @@
             <h5>Replace settings</h5>
             <div class="form-group">
                 <label for="replaceType">Replace type</label>
-                <button type="button" class="btn btn-secondary dropdown-toggle mb-2 w-100" data-toggle="dropdown" aria-haspopup="true"
+                <button type="button" id="replaceType" class="btn btn-secondary dropdown-toggle mb-2 w-100" data-toggle="dropdown" aria-haspopup="true"
                         aria-expanded="false">
                     Select replace type
                 </button>
@@ -158,7 +164,7 @@
                     {
                         <a class="dropdown-item" href="#" @onclick:preventDefault
                                                           @onclick="@(() => SetReplaceType(type))">
-                            @type <i class="oi @(GetReplaceIcon(type))"/><span class="text-bold">@(GetReplaceText(type))</span>
+                            @type <i class="oi @(GetReplaceIcon(type))" aria-hidden="true"/><span class="text-bold">@(GetReplaceText(type))</span>
                         </a>
                     }
                 </div>
@@ -171,29 +177,33 @@
             </div>
             <div class="form-group">
                 <button class="btn btn-success w-100" @onclick="@(() => AddToReplaceList())"
-                        disabled="@IsAddDisabled">
-                    <i class="oi oi-plus"></i>
+                        disabled="@IsAddDisabled" aria-label="Add to replace list" title="Add to replace list"
+                        aria-describedby="addHelp">
+                    <i class="oi oi-plus" aria-hidden="true"></i>
                 </button>
-                <small class="form-text text-muted-app">@(IsSelectedColumnNotText ? "Only text columns can be anonymized." : "Add to replace list.")</small>
+                <small id="addHelp" class="form-text text-muted-app">@(IsSelectedColumnNotText ? "Only text columns can be anonymized." : "Add to replace list.")</small>
             </div>
             <div class="form-group">
                 <button class="btn btn-warning w-100" disabled="@IsRemoveReplaceDisabled"
+                        aria-label="Remove from replace list" title="Remove from replace list"
                         @onclick="@(() => RemoveFromReplaceList())">
-                    <i class="oi oi-minus"></i>
+                    <i class="oi oi-minus" aria-hidden="true"></i>
                 </button>
                 <small class="form-text text-muted-app">Remove from replace list.</small>
             </div>
             <div class="form-group">
                 <button class="btn btn-primary w-100" disabled="@IsColumnSelectDisabled"
+                        aria-label="Show example for column" title="Show example for column"
                         @onclick="@(async () => await ShowExampleAsync())">
-                    <i class="oi oi-random"></i>
+                    <i class="oi oi-random" aria-hidden="true"></i>
                 </button>
                 <small class="form-text text-muted-app">Show example for column.</small>
             </div>
             <div class="form-group">
-                <button class="btn btn-danger w-100" disabled="@IsItemsToKeepDisabled"
+                <button class="btn btn-secondary w-100" disabled="@IsItemsToKeepDisabled"
+                        aria-label="Add values to keep" title="Add values to keep"
                         @onclick="@(async () => await ShowItemsToKeepModal())">
-                    <i class="oi oi-ban"></i>
+                    <i class="oi oi-ban" aria-hidden="true"></i>
                 </button>
                 <small class="form-text text-muted-app">Add values to keep.</small>
             </div>
@@ -221,14 +231,22 @@
                     <tbody>
                     @foreach (var replace in ReplaceObjects.OrderBy(_ => _.ColumnName))
                     {
-                        <tr class="p-2">
-                            <td class="p-1 " @onclick="@(() => ReplaceObjectSelected(replace))">
-                                @replace.ColumnName
-                                (@replace.TableName)<i class="oi @(GetReplaceIcon(replace.ReplaceType)) pb-1 pl-1"/><span class="text-bold pb-1 pl-1">@(GetReplaceText(replace.ReplaceType))</span>
-                                @if (replace.ReplaceEmptyValues)
-                                {
-                                    <small class="pl-1" title="Empty (NULL) values are filled too">+empty</small>
-                                }
+                        var isSelected = replace == SelectedReplaceObject;
+                        <tr class="p-2 @(isSelected ? "row-selected" : "")">
+                            <td class="p-0">
+                                <button type="button" class="list-item-button" aria-current="@(isSelected ? "true" : null)"
+                                        @onclick="@(() => ReplaceObjectSelected(replace))">
+                                    @if (isSelected)
+                                    {
+                                        <i class="oi oi-check" aria-hidden="true"></i>
+                                    }
+                                    @replace.ColumnName
+                                    (@replace.TableName)<i class="oi @(GetReplaceIcon(replace.ReplaceType)) pb-1 pl-1" aria-hidden="true"/><span class="text-bold pb-1 pl-1">@(GetReplaceText(replace.ReplaceType))</span>
+                                    @if (replace.ReplaceEmptyValues)
+                                    {
+                                        <small class="pl-1" title="Empty (NULL) values are filled too">+empty</small>
+                                    }
+                                </button>
                             </td>
                         </tr>
                     }

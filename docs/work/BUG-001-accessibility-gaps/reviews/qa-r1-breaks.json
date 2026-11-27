@@ -1,0 +1,23 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.IndexPageTests --filter-class DBAnonymizer.Tests.ItemsToKeepModalTests --filter-class DBAnonymizer.Tests.StylesheetTests",
+  "breaks": [
+    { "id": "B1", "description": "AC1/E1.1: Tables row never gets aria-current", "file": "src/Pages/Index.razor",
+      "find": "aria-current=\"@(SelectedTable == tableName ? \"true\" : null)\"", "replace": "aria-current=\"@(SelectedTable != tableName ? \"true\" : null)\"" },
+    { "id": "B2", "description": "AC1: click handler on a <small> inside the Columns row", "file": "src/Pages/Index.razor",
+      "find": "@column.Name <small class=\"column-type\">", "replace": "@column.Name <small class=\"column-type\" @onclick=\"@(() => ColumnSelected(column))\">" },
+    { "id": "B3", "description": "AC2: Remove buttons in the dialog lose their unique name", "file": "src/Components/ItemsToKeepModal.razor",
+      "find": "aria-label=\"Remove value @n\"", "replace": "aria-label=\"Remove value\"" },
+    { "id": "B4", "description": "AC2: label for=replaceType points to nothing again", "file": "src/Pages/Index.razor",
+      "find": "<button type=\"button\" id=\"replaceType\" ", "replace": "<button type=\"button\" " },
+    { "id": "B5", "description": "AC2 step 2: + button loses aria-describedby to its dynamic hint", "file": "src/Pages/Index.razor",
+      "find": "aria-describedby=\"addHelp\"", "replace": "data-x=\"addHelp\"" },
+    { "id": "B6", "description": "AC3: btn-success base back to Bootstrap #28a745 (3.13:1)", "file": "src/wwwroot/css/site.css",
+      "find": "background-color: #1e7e34;", "replace": "background-color: #28a745;" },
+    { "id": "B7", "description": "AC3: btn-primary hover/focus back to a failing blue #007bff (3.98:1)", "file": "src/wwwroot/css/site.css",
+      "find": "background-color: #0056b3;", "replace": "background-color: #007bff;" },
+    { "id": "B8", "description": "AC5: check icon on the unselected Selected rows instead", "file": "src/Pages/Index.razor",
+      "find": "@if (isSelected)", "replace": "@if (!isSelected)" },
+    { "id": "B9", "description": "AC6: media query on no-preference", "file": "src/wwwroot/css/loader.css",
+      "find": "prefers-reduced-motion: reduce", "replace": "prefers-reduced-motion: no-preference" },
+    { "id": "B10", "description": "step 1: Columns row aria-current on the wrong rows", "file": "src/Pages/Index.razor",
+      "find": "aria-current=\"@(SelectedColumn == column.Name ? \"true\" : null)\"", "replace": "aria-current=\"@(SelectedColumn != column.Name ? \"true\" : null)\"" }
+  ] }

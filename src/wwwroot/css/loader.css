@@ -223,3 +223,9 @@
         transform: rotate(360deg);
     }
 }
+
+@media (prefers-reduced-motion: reduce) {
+    .cssload-cssload-loader-line-wrap-wrap {
+        animation: none;
+    }
+}

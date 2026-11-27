@@ -177,7 +177,7 @@ body {
  * Footer
  */
 .mastfoot {
-  color: rgba(255, 255, 255, 0.5);
+  color: #e0e0e0;
 }
 
 .hide {
@@ -185,7 +185,8 @@ body {
 }
 
 #blazor-error-ui {
-  background: lightyellow;
+  background: #ffffe0;
+  color: #333;
   bottom: 0;
   box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
   display: none;
@@ -196,7 +197,14 @@ body {
   z-index: 1000;
 }
 
+#blazor-error-ui a,
 #blazor-error-ui .dismiss {
+  color: #333;
+}
+
+#blazor-error-ui .dismiss {
+  background: transparent;
+  border: 0;
   cursor: pointer;
   position: absolute;
   right: 0.75rem;
@@ -204,7 +212,11 @@ body {
 }
 
 .text-muted-app {
-  color: #a0a0a0;
+  color: #e0e0e0;
+}
+
+.text-danger-app {
+  color: #ffc0c0;
 }
 
 .blazored-typeahead__input-icon:hover .blazored-typeahead__down-arrow path {
@@ -312,7 +324,7 @@ table tbody td a:hover {
   min-height: 2.5rem;
 }
 .row-selected {
-  background-color: rgb(0, 110, 255) !important;
+  background-color: #005adc !important;
 }
 .form-group-wrap {
   text-overflow: ellipsis;
@@ -329,11 +341,110 @@ table tbody td a:hover {
 }
 
 .column-type {
-  color: #a0a0a0;
+  color: #e0e0e0;
 }
 
 .column-not-text {
-  opacity: 0.5;
+  color: #e0e0e0;
+  font-style: italic;
+}
+
+.list-item-button {
+  display: block;
+  width: 100%;
+  padding: 0.25rem;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.list-item-button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+.btn-primary {
+  background-color: #0062cc;
+  border-color: #005cbf;
+}
+
+.btn-primary:not(:disabled):not(.disabled):hover,
+.btn-primary:not(:disabled):not(.disabled):focus {
+  background-color: #0056b3;
+  border-color: #0050a6;
+}
+
+.btn-primary:not(:disabled):not(.disabled):active,
+.btn-primary:not(:disabled):not(.disabled).active,
+.show > .btn-primary.dropdown-toggle {
+  background-color: #004a99;
+  border-color: #00428a;
+}
+
+.btn-primary:disabled,
+.btn-primary.disabled {
+  background-color: #0062cc;
+  border-color: #005cbf;
+}
+
+.btn-success {
+  background-color: #1e7e34;
+  border-color: #1c7430;
+}
+
+.btn-success:not(:disabled):not(.disabled):hover,
+.btn-success:not(:disabled):not(.disabled):focus {
+  background-color: #19692c;
+  border-color: #175f28;
+}
+
+.btn-success:not(:disabled):not(.disabled):active,
+.btn-success:not(:disabled):not(.disabled).active,
+.show > .btn-success.dropdown-toggle {
+  background-color: #155724;
+  border-color: #124d20;
+}
+
+.btn-success:disabled,
+.btn-success.disabled {
+  background-color: #1e7e34;
+  border-color: #1c7430;
+}
+
+#jsonContainer .json-formatter-key {
+  color: #99d6ff;
+}
+
+#jsonContainer .json-formatter-number {
+  color: #d6ccff;
+}
+
+#jsonContainer .json-formatter-boolean {
+  color: #ffc2e3;
+}
+
+#jsonContainer .json-formatter-bracket {
+  color: #c8d4ff;
+}
+
+#jsonContainer .json-formatter-url {
+  color: #99d6ff;
+}
+
+#jsonContainer .json-formatter-children.json-formatter-empty,
+#jsonContainer .json-formatter-preview-text {
+  color: #e0e0e0;
+}
+
+#jsonContainer .json-formatter-children.json-formatter-empty {
+  opacity: 1;
+}
+
+#jsonContainer .json-formatter-row:hover > a > .json-formatter-preview-text {
+  opacity: 1;
 }
 
 .message-log {

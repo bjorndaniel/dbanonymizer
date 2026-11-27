@@ -12,13 +12,13 @@
         <div class="row">
             <div class="col-6">
                 <div class="form-group row">
-                    <label for="Name" class="col-sm-3 col-form-label px-0">Config name:</label>
+                    <label for="configName" class="col-sm-3 col-form-label px-0">Config name:</label>
                     <div class="col-sm-9 px-0">
                         <input type="text" class="form-control" id="configName" @bind="@SaveConfigData.Name">
                         <small class="form-text">Saving with the name of an existing config replaces it.</small>
                         @if (Error != null)
                         {
-                            <small class="form-text text-danger">@Error</small>
+                            <small class="form-text text-danger-app">@Error</small>
                         }
                     </div>
                 </div>

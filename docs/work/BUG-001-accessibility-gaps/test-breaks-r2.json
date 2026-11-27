@@ -1,0 +1,7 @@
+{"test":"dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.IndexPageTests --filter-class DBAnonymizer.Tests.ItemsToKeepModalTests --filter-class DBAnonymizer.Tests.StylesheetTests",
+"breaks":[
+{"id":"B1","description":"Q4 remove label un-numbered","file":"src/Components/ItemsToKeepModal.razor","find":"aria-label=\"Remove value @n\"","replace":"aria-label=\"Remove value\""},
+{"id":"B2","description":"Q5 describedby removed","file":"src/Pages/Index.razor","find":"aria-describedby=\"addHelp\"","replace":""},
+{"id":"B3","description":"Q3 Columns aria-current inverted","file":"src/Pages/Index.razor","find":"aria-current=\"@(SelectedColumn == column.Name ? \"true\" : null)\"","replace":"aria-current=\"@(SelectedColumn != column.Name ? \"true\" : null)\""},
+{"id":"B4","description":"Q1 primary focus back to light blue","file":"src/wwwroot/css/site.css","find":".btn-primary:not(:disabled):not(.disabled):focus {\n  background-color: #0056b3;","replace":".btn-primary:not(:disabled):not(.disabled):focus {\n  background-color: #007bff;"}
+]}
