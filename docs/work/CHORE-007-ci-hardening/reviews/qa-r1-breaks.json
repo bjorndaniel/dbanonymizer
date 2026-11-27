@@ -1,0 +1,40 @@
+{
+  "test": "python -c \"import yaml,re,subprocess as s; t=open('.github/workflows/main_anonymizer.yml').read().replace('\\r',''); d=yaml.safe_load(t); L=[l for l in t.splitlines() if 'uses:' in l]; P=r'^ *(- )?uses: ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-f]{40}) # (v([0-9]+)\\.[0-9]+\\.[0-9]+)$'; M=[re.match(P,l) for l in L]; assert len(L)==5 and all(M),'pin'; assert d['permissions']=={'contents':'read'},'perm'; assert all('permissions' not in j for j in d['jobs'].values()),'jobperm'; assert d[True]=={'push':{'branches':['main']},'workflow_dispatch':None},'on'; B=s.run(['git','-C','C:/Projects/bjorndaniel/dbanonymizer/.work/CHORE-007-ci-hardening','show','5cd9337:.github/workflows/main_anonymizer.yml'],capture_output=True,text=True).stdout.replace('\\r',''); assert re.sub(r'@[0-9a-f]{40} # (v[0-9]+)\\.[0-9]+\\.[0-9]+',r'@\\1',t).replace('permissions:\\n  contents: read\\n\\n','')==B,'diff'; R=lambda m: dict(x.split('\\t')[::-1] for x in s.run(['git','ls-remote','--tags','https://github.com/'+m[2]+'.git'],capture_output=True,text=True).stdout.splitlines()); D=lambda r,v: r.get('refs/tags/'+v+'^{}',r.get('refs/tags/'+v)); assert all(D(R(m),m[4])==m[3] and D(R(m),'v'+m[5])==m[3] for m in M),'sha'; print('OK')\"",
+  "breaks": [
+    {
+      "id": "B1",
+      "description": "AC1/E1.2: webapps-deploy pinned to the v3 tag object, not the dereferenced commit",
+      "file": ".github/workflows/main_anonymizer.yml",
+      "find": "@02a81bead70021f5284939794bcec79c271ab383",
+      "replace": "@b686016b4de8820a23519503685d8d03fbfa03a6"
+    },
+    {
+      "id": "B2",
+      "description": "AC1/E1.2: version comment does not match the pinned commit (v4.6.2 -> v4.6.1)",
+      "file": ".github/workflows/main_anonymizer.yml",
+      "find": "# v4.6.2",
+      "replace": "# v4.6.1"
+    },
+    {
+      "id": "B3",
+      "description": "AC2: deploy job asks for job-level contents: write",
+      "file": ".github/workflows/main_anonymizer.yml",
+      "find": "needs: build",
+      "replace": "needs: build\n    permissions:\n      contents: write"
+    },
+    {
+      "id": "B4",
+      "description": "AC2: top-level token widened to contents: write",
+      "file": ".github/workflows/main_anonymizer.yml",
+      "find": "contents: read",
+      "replace": "contents: write"
+    },
+    {
+      "id": "B5",
+      "description": "AC3/E3.1: unplanned change outside the uses lines (deploy slot)",
+      "file": ".github/workflows/main_anonymizer.yml",
+      "find": "slot-name: 'Production'",
+      "replace": "slot-name: 'staging'"
+    }
+  ]
+}
