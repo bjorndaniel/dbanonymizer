@@ -10,3 +10,4 @@
 | ID | Name | Type | Size | Status | Branch | Opened | Updated | Cost |
 |----|------|------|------|--------|--------|--------|---------|------|
 | CHORE-001 | Architecture document | CHORE | S | done | devagents/CHORE-001-architecture | 2026-11-27 | 2026-11-27 | $0.18 |
+| CHORE-002 | Coding guidelines | CHORE | S | done | devagents/CHORE-002-coding-guidelines | 2026-11-27 | 2026-11-27 | $1.39 |
