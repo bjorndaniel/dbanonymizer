@@ -11,18 +11,22 @@
             <div class="col">
                 <div class="row">
                     <div class="col justify-content-end text-right">
-                        <span style="padding-bottom: 0.2rem;">Click on the plus to add more rows</span>
-                        <i @onclick="@(() => AddItem())" class="oi oi-plus"/>
+                        <button type="button" class="btn btn-sm btn-secondary" @ref="_addButton" @onclick="@(() => AddItem())">
+                            <i class="oi oi-plus" aria-hidden="true"></i> Add value
+                        </button>
                     </div>
                 </div>
-                @foreach (var item in Items)
+                @for (var i = 0; i < Items.Count; i++)
                 {
+                    var item = Items[i];
+                    var n = i + 1;
                     <div class="row p-1">
                         <div class="col">
-                            <input type="text" @bind="@item.Value"/>
+                            <input type="text" aria-label="Value to keep @n" @bind="@item.Value"/>
                         </div>
                         <div class="col">
-                            <i class="oi oi-trash" style="cursor:pointer;" @onclick="@(() => RemoveItem(item))"/>
+                            <button type="button" class="btn btn-sm btn-secondary" aria-label="Remove value @n" @ref="_removeButtons[n - 1]"
+                                    @onclick="@(() => RemoveItem(item))">Remove</button>
                         </div>
                     </div>
                 }
@@ -57,17 +61,47 @@
     protected override void OnInitialized()
     {
         Items = ReplaceObject.ValuesToKeep.Select(x => new ItemToKeep { Value = x.Value }).ToList();
+        EnsureButtonRefs();
         base.OnInitialized();
+    }
+
+    private ElementReference _addButton;
+    private ElementReference[] _removeButtons = Array.Empty<ElementReference>();
+    private bool _focusAfterRemove;
+    private int _focusIndex;
+
+    private void EnsureButtonRefs()
+    {
+        if (_removeButtons.Length < Items.Count)
+        {
+            Array.Resize(ref _removeButtons, Items.Count);
+        }
+    }
+
+    // The removed row takes the focused button with it: focus moves to the previous row's
+    // Remove button, or to Add value when no rows are left.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusAfterRemove)
+        {
+            return;
+        }
+        _focusAfterRemove = false;
+        await (Items.Count == 0 ? _addButton : _removeButtons[Math.Min(_focusIndex, Items.Count - 1)]).FocusAsync();
     }
 
     private void RemoveItem(ItemToKeep item)
     {
+        var index = Items.IndexOf(item);
         Items.Remove(item);
+        _focusIndex = Math.Max(index - 1, 0);
+        _focusAfterRemove = true;
     }
 
     public void AddItem()
     {
         Items.Add(new ());
+        EnsureButtonRefs();
     }
 
     private async Task SaveItems()

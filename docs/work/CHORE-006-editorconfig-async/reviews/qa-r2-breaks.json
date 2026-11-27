@@ -1,0 +1,9 @@
+{
+  "test": "dotnet test --project tests/DBAnonymizer.Tests",
+  "breaks": [
+    { "id": "B2", "description": "r1 survivor Q1: row limit ignores rows of earlier tables (totalRows -> 0)", "file": "src/Data/AnonymizerService.cs",
+      "find": "generator, totalRows, cancellationToken)", "replace": "generator, 0, cancellationToken)" },
+    { "id": "B5", "description": "r1 survivor Q2: ShowExampleAsync with column and table swapped", "file": "src/Pages/Index.razor",
+      "find": "ShowExampleAsync(SelectedReplaceType, SelectedColumn, SelectedTable,", "replace": "ShowExampleAsync(SelectedReplaceType, SelectedTable, SelectedColumn," }
+  ]
+}

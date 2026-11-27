@@ -63,7 +63,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
                 (N'ORIGINAL', N'ORIGINAL', N'original2@real.se');
             """);
 
-        var ok = await _service.ExecuteReplace(new[]
+        var ok = await _service.ExecuteReplaceAsync(new[]
         {
             Replace(table, "FirstName", ReplaceTypes.FirstName),
             Replace(table, "LastName", ReplaceTypes.LastName),
@@ -97,7 +97,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             INSERT INTO dbo.[{table}] VALUES (1, NULL), (2, ''), (3, '0701234567');
             """);
 
-        Assert.True(await _service.ExecuteReplace(new[] { Replace(table, "Phone", ReplaceTypes.PhoneNumber, replaceEmpty: true) }, _db.ConnectionString, TestContext.Current.CancellationToken));
+        Assert.True(await _service.ExecuteReplaceAsync(new[] { Replace(table, "Phone", ReplaceTypes.PhoneNumber, replaceEmpty: true) }, _db.ConnectionString, TestContext.Current.CancellationToken));
 
         var rows = await _db.QueryAsync($"SELECT Phone FROM dbo.[{table}]");
         Assert.All(rows, r => Assert.False(string.IsNullOrEmpty((string?)r[0])));
@@ -114,7 +114,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             INSERT INTO dbo.[{table}] VALUES (1, '19800101-0000'), (2, '19800101-0000'), (3, '19800101-0000');
             """);
 
-        Assert.True(await _service.ExecuteReplace(new[] { Replace(table, "Pnr", ReplaceTypes.PersonalNumber) }, _db.ConnectionString, TestContext.Current.CancellationToken), string.Join("\n", _messages));
+        Assert.True(await _service.ExecuteReplaceAsync(new[] { Replace(table, "Pnr", ReplaceTypes.PersonalNumber) }, _db.ConnectionString, TestContext.Current.CancellationToken), string.Join("\n", _messages));
 
         var testNumbers = FakePersonGenerator.TestPersonalNumbers.ToHashSet();
         var rows = await _db.QueryAsync($"SELECT Pnr FROM dbo.[{table}]");
@@ -135,7 +135,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             INSERT INTO dbo.[{composite}] VALUES (1, 1, N'ORIGINAL'), (1, 2, N'ORIGINAL'), (2, 1, N'ORIGINAL');
             """);
 
-        Assert.True(await _service.ExecuteReplace(new[]
+        Assert.True(await _service.ExecuteReplaceAsync(new[]
         {
             Replace(heap, "Name", ReplaceTypes.FirstAndLastName),
             Replace(composite, "Name", ReplaceTypes.FirstAndLastName)
@@ -159,7 +159,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             INSERT INTO dbo.[{table}] VALUES (1, 'a@b.se'), (2, 'c@d.se');
             """);
 
-        Assert.True(await _service.ExecuteReplace(new[] { Replace(table, "Email", ReplaceTypes.Email) }, _db.ConnectionString, TestContext.Current.CancellationToken), string.Join("\n", _messages));
+        Assert.True(await _service.ExecuteReplaceAsync(new[] { Replace(table, "Email", ReplaceTypes.Email) }, _db.ConnectionString, TestContext.Current.CancellationToken), string.Join("\n", _messages));
 
         var rows = await _db.QueryAsync($"SELECT Email FROM dbo.[{table}]");
         Assert.All(rows, r => Assert.Equal(8, ((string)r[0]!).Length));
@@ -181,11 +181,11 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             Replace(table, "Name", ReplaceTypes.FirstName)
         };
 
-        Assert.False(await _service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken));
+        Assert.False(await _service.ExecuteReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken));
         Assert.Equal("ORIGINAL", (await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]")).Single()[0]);
         Assert.Contains(_messages, m => m.StartsWith("Nothing was changed"));
 
-        Assert.True(await _service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken, allowSkipped: true));
+        Assert.True(await _service.ExecuteReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken, allowSkipped: true));
 
         var row = (await _db.QueryAsync($"SELECT Age, Name FROM dbo.[{table}]")).Single();
         Assert.Equal(42, row[0]);
@@ -207,7 +207,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             CREATE UNIQUE INDEX UX_Username ON dbo.[{table}] (Username);
             """);
 
-        Assert.True(await _service.ExecuteReplace(new[]
+        Assert.True(await _service.ExecuteReplaceAsync(new[]
         {
             Replace(table, "Email", ReplaceTypes.Email),
             Replace(table, "Username", ReplaceTypes.Username)
@@ -230,7 +230,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             INSERT INTO dbo.[{second}] VALUES (1, N'someone@corp.se');
             """);
 
-        var ok = await _service.ExecuteReplace(new[]
+        var ok = await _service.ExecuteReplaceAsync(new[]
         {
             Replace(first, "Name", ReplaceTypes.FirstName),
             Replace(second, "Email", ReplaceTypes.Email)
@@ -270,7 +270,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         };
         var service = CreateService(messageService);
 
-        Assert.False(await service.ExecuteReplace(new[] { Replace(table, "Name", ReplaceTypes.FirstName) }, _db.ConnectionString, cancellation.Token));
+        Assert.False(await service.ExecuteReplaceAsync(new[] { Replace(table, "Name", ReplaceTypes.FirstName) }, _db.ConnectionString, cancellation.Token));
         Assert.Contains("Cancelled, all changes were rolled back.", messages);
         Assert.Equal("ORIGINAL", (await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]")).Single()[0]);
     }
@@ -287,7 +287,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             INSERT INTO dbo.users VALUES (1, N'real3@real.se');
             """);
 
-        Assert.True(await _service.ExecuteReplace(new[]
+        Assert.True(await _service.ExecuteReplaceAsync(new[]
         {
             new ReplaceObject { TableName = "dbo.Users", ColumnName = "Email", ReplaceType = ReplaceTypes.Email },
             new ReplaceObject { TableName = "dbo.Users", ColumnName = "email", ReplaceType = ReplaceTypes.Email },
@@ -312,10 +312,10 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         await _db.ExecuteAsync($"CREATE SECURITY POLICY [p_{table}] ADD FILTER PREDICATE dbo.[fn_{table}](Id) ON dbo.[{table}] WITH (STATE = ON);");
 
         var list = new[] { Replace(table, "Name", ReplaceTypes.FirstName) };
-        var preview = await _service.PreviewReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken);
+        var preview = await _service.PreviewReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken);
         Assert.Contains("row-level security", preview.Skipped.Single().Reason);
 
-        Assert.False(await _service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken, allowSkipped: true));
+        Assert.False(await _service.ExecuteReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken, allowSkipped: true));
         await _db.ExecuteAsync($"ALTER SECURITY POLICY [p_{table}] WITH (STATE = OFF);");
         Assert.All(await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]"), r => Assert.Equal("ORIGINAL", r[0]));
     }
@@ -337,7 +337,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             CREATE UNIQUE INDEX UX_Pnr ON dbo.[{pnr}] (Pnr);
             """);
 
-        Assert.True(await _service.ExecuteReplace(new[]
+        Assert.True(await _service.ExecuteReplaceAsync(new[]
         {
             Replace(big, "Email", ReplaceTypes.Email),
             Replace(pnr, "Pnr", ReplaceTypes.PersonalNumber)
@@ -359,7 +359,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             """);
         await _db.ExecuteAsync($"CREATE TRIGGER dbo.[tr_{table}] ON dbo.[{table}] AFTER UPDATE AS SET NOCOUNT ON;");
 
-        var preview = await _service.PreviewReplace(new[]
+        var preview = await _service.PreviewReplaceAsync(new[]
         {
             Replace(table, "Name", ReplaceTypes.FirstName),
             Replace(table, "Age", ReplaceTypes.FirstName)
@@ -387,12 +387,38 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         var service = CreateService(_messageService, new AnonymizerOptions { MaxRowsPerRun = 2 });
         var list = new[] { Replace(table, "Name", ReplaceTypes.FirstName) };
 
-        var preview = await service.PreviewReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken);
+        var preview = await service.PreviewReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken);
         Assert.Contains("at most 2 rows", preview.Error);
 
-        Assert.False(await service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken));
+        Assert.False(await service.ExecuteReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken));
         Assert.All(await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]"), r => Assert.Equal("ORIGINAL", r[0]));
         Assert.Contains(_messages, m => m.Contains("at most 2 rows"));
+    }
+
+    [Fact]
+    public async Task Row_limit_counts_rows_of_earlier_tables_in_the_same_run()
+    {
+        _db.SkipIfUnavailable();
+        var first = UniqueTable("LimitA");
+        var second = UniqueTable("LimitB");
+        foreach (var table in new[] { first, second })
+        {
+            await _db.ExecuteAsync($"""
+                CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
+                INSERT INTO dbo.[{table}] VALUES (1, N'ORIGINAL'), (2, N'ORIGINAL');
+                """);
+        }
+        // Each table alone (2 rows) is under the limit; together (4 rows) they are over it.
+        var service = CreateService(_messageService, new AnonymizerOptions { MaxRowsPerRun = 3 });
+        var list = new[] { Replace(first, "Name", ReplaceTypes.FirstName), Replace(second, "Name", ReplaceTypes.FirstName) };
+
+        Assert.False(await service.ExecuteReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken));
+
+        foreach (var table in new[] { first, second })
+        {
+            Assert.All(await _db.QueryAsync($"SELECT Name FROM dbo.[{table}]"), r => Assert.Equal("ORIGINAL", r[0]));
+        }
+        Assert.Contains(_messages, m => m.Contains("at most 3 rows"));
     }
 
     [Fact]
@@ -410,11 +436,11 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         var list = new[] { Replace(table, "Name", ReplaceTypes.FirstName) };
 
         Assert.True(limiter.TryEnter());
-        Assert.False(await service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken));
+        Assert.False(await service.ExecuteReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken));
         Assert.Contains(_messages, m => m.StartsWith("Too many anonymizations"));
 
         limiter.Exit();
-        Assert.True(await service.ExecuteReplace(list, _db.ConnectionString, TestContext.Current.CancellationToken), Messages);
+        Assert.True(await service.ExecuteReplaceAsync(list, _db.ConnectionString, TestContext.Current.CancellationToken), Messages);
     }
 
     [Fact]
@@ -423,11 +449,11 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         _db.SkipIfUnavailable();
         var service = CreateService(_messageService, new AnonymizerOptions { RestrictConnections = true });
 
-        var result = await service.ConnectToDatabase(_db.ConnectionString);
+        var result = await service.ConnectToDatabaseAsync(_db.ConnectionString);
 
         Assert.False(result.Connected);
         Assert.Contains(_messages, m => m.Contains("not allowed"));
-        Assert.False(await service.ExecuteReplace(new[] { Replace("x", "y", ReplaceTypes.Email) }, _db.ConnectionString, TestContext.Current.CancellationToken));
+        Assert.False(await service.ExecuteReplaceAsync(new[] { Replace("x", "y", ReplaceTypes.Email) }, _db.ConnectionString, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -437,7 +463,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         var table = UniqueTable("Connect");
         await _db.ExecuteAsync($"CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY);");
 
-        var result = await _service.ConnectToDatabase(_db.ConnectionString);
+        var result = await _service.ConnectToDatabaseAsync(_db.ConnectionString);
 
         Assert.True(result.Connected);
         Assert.Equal(new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(_db.ConnectionString).InitialCatalog, result.Database);
@@ -476,7 +502,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         };
         var service = CreateService(messageService);
 
-        Assert.False(await service.ExecuteReplace(new[] { Replace(table, "Name", ReplaceTypes.FirstName) }, connectionString, TestContext.Current.CancellationToken));
+        Assert.False(await service.ExecuteReplaceAsync(new[] { Replace(table, "Name", ReplaceTypes.FirstName) }, connectionString, TestContext.Current.CancellationToken));
 
         Assert.Contains(messages, m => m.StartsWith("The commit failed") && m.Contains("may or may not have been saved"));
         Assert.DoesNotContain(messages, m => m.Contains("rolled back"));
@@ -496,7 +522,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             """);
 
         async Task<string> Before(string column) =>
-            (await _service.ShowExample(ReplaceTypes.FirstName, column, $"dbo.{table}", _db.ConnectionString)).before;
+            (await _service.ShowExampleAsync(ReplaceTypes.FirstName, column, $"dbo.{table}", _db.ConnectionString)).before;
 
         Assert.Equal("0x0102FF", await Before("Picture"));
         Assert.Equal("0x" + new string('A', 64) + "...", await Before("Data"));
@@ -519,10 +545,10 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
             CREATE TABLE [a{suffix}].[b.U] (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);
             """);
 
-        var columns = await _service.GetColumns($"{dotted}.T", _db.ConnectionString);
+        var columns = await _service.GetColumnsAsync($"{dotted}.T", _db.ConnectionString);
         Assert.Contains(columns, c => c.Name == "Name");
 
-        var preview = await _service.PreviewReplace(new[]
+        var preview = await _service.PreviewReplaceAsync(new[]
         {
             new ReplaceObject { TableName = $"{dotted}.T", ColumnName = "Name", ReplaceType = ReplaceTypes.FirstName },
             new ReplaceObject { TableName = $"{dotted}.U", ColumnName = "Name", ReplaceType = ReplaceTypes.FirstName }
@@ -530,7 +556,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         Assert.Equal($"{dotted}.T", preview.Tables.Single().TableName);
         Assert.Contains("matches more than one table", preview.Skipped.Single().Reason);
 
-        Assert.True(await _service.ExecuteReplace(new[]
+        Assert.True(await _service.ExecuteReplaceAsync(new[]
         {
             new ReplaceObject { TableName = $"{dotted}.T", ColumnName = "Name", ReplaceType = ReplaceTypes.FirstName }
         }, _db.ConnectionString, TestContext.Current.CancellationToken), Messages);
@@ -568,7 +594,7 @@ public class AnonymizerServiceIntegrationTests : IClassFixture<SqlServerFixture>
         var table = UniqueTable("Columns");
         await _db.ExecuteAsync($"CREATE TABLE dbo.[{table}] (Id int PRIMARY KEY, Name nvarchar(40), Notes varchar(max), Upper AS UPPER(Name));");
 
-        var columns = await _service.GetColumns($"dbo.{table}", _db.ConnectionString);
+        var columns = await _service.GetColumnsAsync($"dbo.{table}", _db.ConnectionString);
 
         Assert.Equal(new[]
         {

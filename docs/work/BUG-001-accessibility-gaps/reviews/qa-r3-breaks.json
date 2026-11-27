@@ -1,0 +1,9 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.ItemsToKeepModalTests --filter-class DBAnonymizer.Tests.StylesheetTests",
+  "breaks": [
+    { "id": "B11", "description": "r2 survivor (Q6): focus always goes to Add value, even when rows are left", "file": "src/Components/ItemsToKeepModal.razor",
+      "find": "Items.Count == 0 ? _addButton", "replace": "Items.Count >= 0 ? _addButton" },
+    { "id": "B12", "description": "r2 survivor (Q6): _focusIndex points at the next row, not the previous one", "file": "src/Components/ItemsToKeepModal.razor",
+      "find": "_focusIndex = Math.Max(index - 1, 0);", "replace": "_focusIndex = Math.Max(index, 0);" },
+    { "id": "B16", "description": "U6 fix: empty-children opacity rule loses #jsonContainer (0,2,0, loses to the library's 0,4,0)", "file": "src/wwwroot/css/site.css",
+      "find": "#jsonContainer .json-formatter-children.json-formatter-empty {\n  opacity: 1;", "replace": ".json-formatter-children.json-formatter-empty {\n  opacity: 1;" }
+  ] }

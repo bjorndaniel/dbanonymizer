@@ -1,0 +1,5 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests",
+  "breaks": [
+  {"id":"B1","description":"Q1 row limit ignores earlier tables","file":"src/Data/AnonymizerService.cs","find":"generator, totalRows, cancellationToken","replace":"generator, 0, cancellationToken"},
+  {"id":"B2","description":"Q2 swapped column/table","file":"src/Pages/Index.razor","find":"SelectedReplaceType, SelectedColumn, SelectedTable, Connected","replace":"SelectedReplaceType, SelectedTable, SelectedColumn, Connected"}
+]}

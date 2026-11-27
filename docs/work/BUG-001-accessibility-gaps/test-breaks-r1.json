@@ -1,0 +1,9 @@
+{"test":"cd tests/DBAnonymizer.Tests && dotnet test","breaks":[
+{"id":"B1","description":"AC4 secondary->danger","file":"src/Pages/Index.razor","find":"<button class=\"btn btn-secondary w-100\" disabled=\"@IsItemsToKeepDisabled\"","replace":"<button class=\"btn btn-danger w-100\" disabled=\"@IsItemsToKeepDisabled\""},
+{"id":"B2","description":"AC3 footer colour","file":"src/wwwroot/css/site.css","find":".mastfoot {\n  color: #e0e0e0;","replace":".mastfoot {\n  color: #777;"},
+{"id":"B3","description":"AC6 remove reduced motion","file":"src/wwwroot/css/loader.css","find":"        animation: none;","replace":"        animation: inherit;"},
+{"id":"B4","description":"AC2 filter label","file":"src/Pages/Index.razor","find":"aria-label=\"Filter columns\"","replace":"aria-label=\"Filter tables\""},
+{"id":"B5","description":"AC2 save label","file":"src/Components/SaveModal.razor","find":"text-danger-app","replace":"text-danger"},
+{"id":"B6","description":"AC5 aria-current on selected","file":"src/Pages/Index.razor","find":"aria-current=\"@(isSelected ? \"true\" : null)\"","replace":"aria-current=\"@(isSelected ? null : \"true\")\""},
+{"id":"B7","description":"AC3 selected bg","file":"src/wwwroot/css/site.css","find":"background-color: #005adc !important;","replace":"background-color: #00aaff !important;"}
+]}

@@ -1,0 +1,6 @@
+{"test":"dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.ItemsToKeepModalTests --filter-class DBAnonymizer.Tests.StylesheetTests",
+"breaks":[
+{"id":"B1","description":"Q6: focus always Add value","file":"src/Components/ItemsToKeepModal.razor","find":"Items.Count == 0 ? _addButton","replace":"true ? _addButton"},
+{"id":"B2","description":"Q6: focus next row","file":"src/Components/ItemsToKeepModal.razor","find":"Math.Max(index - 1, 0)","replace":"index"},
+{"id":"B3","description":"U6: empty opacity removed","file":"src/wwwroot/css/site.css","find":"json-formatter-empty {\n  opacity: 1;","replace":"json-formatter-empty {\n  opacity: 0.5;"}
+]}

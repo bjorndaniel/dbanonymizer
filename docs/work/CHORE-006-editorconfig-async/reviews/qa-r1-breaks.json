@@ -1,0 +1,28 @@
+{
+  "test": "dotnet test --project tests/DBAnonymizer.Tests",
+  "breaks": [
+    { "id": "B1", "description": "AC3 ExecuteReplaceAsync: ignore allowSkipped (pass true to ExecuteCoreAsync)", "file": "src/Data/AnonymizerService.cs",
+      "find": "ExecuteCoreAsync(replaceObjects, connectionString, allowSkipped, cancellationToken)", "replace": "ExecuteCoreAsync(replaceObjects, connectionString, true, cancellationToken)" },
+    { "id": "B2", "description": "AC3 ExecuteCoreAsync: row limit ignores rows of earlier tables (totalRows -> 0)", "file": "src/Data/AnonymizerService.cs",
+      "find": "generator, totalRows, cancellationToken)", "replace": "generator, 0, cancellationToken)" },
+    { "id": "B3", "description": "AC3 Index.razor Connect: connect with an empty connection string", "file": "src/Pages/Index.razor",
+      "find": "Service.ConnectToDatabaseAsync(connectionString)", "replace": "Service.ConnectToDatabaseAsync(\"\")" },
+    { "id": "B4", "description": "AC3 Index.razor: GetColumnsAsync with an empty connection string", "file": "src/Pages/Index.razor",
+      "find": "Service.GetColumnsAsync(tableName, ConnectedConnectionString)", "replace": "Service.GetColumnsAsync(tableName, \"\")" },
+    { "id": "B5", "description": "AC3 Index.razor: ShowExampleAsync with column and table swapped", "file": "src/Pages/Index.razor",
+      "find": "ShowExampleAsync(SelectedReplaceType, SelectedColumn, SelectedTable,", "replace": "ShowExampleAsync(SelectedReplaceType, SelectedTable, SelectedColumn," },
+    { "id": "B6", "description": "AC3 Index.razor: PreviewReplaceAsync on an empty list", "file": "src/Pages/Index.razor",
+      "find": "Service.PreviewReplaceAsync(ReplaceObjects,", "replace": "Service.PreviewReplaceAsync(Array.Empty<ReplaceObject>()," },
+    { "id": "B7", "description": "AC3 Index.razor: ExecuteReplaceAsync with allowSkipped false", "file": "src/Pages/Index.razor",
+      "find": "_cancellation.Token, allowSkipped: true)", "replace": "_cancellation.Token, allowSkipped: false)" },
+    { "id": "B8", "description": "AC4 E4.1: internal async ValueTask without suffix in src/Data must fail the build (caught = build fails)", "file": "src/Data/MessageService.cs",
+      "find": "public void SendMessage(string message) =>", "replace": "internal async ValueTask Ping() => await Task.Yield();\n\n    public void SendMessage(string message) =>",
+      "test": "dotnet build src/DBAnonymizer.csproj" },
+    { "id": "B9", "description": "AC4 E4.3: private async Task without suffix on AnonymizerService must fail the build (caught = build fails)", "file": "src/Data/AnonymizerService.cs",
+      "find": "public Func<FakePersonGenerator> GeneratorFactory { get; init; } = () => new FakePersonGenerator();", "replace": "public Func<FakePersonGenerator> GeneratorFactory { get; init; } = () => new FakePersonGenerator();\n\n    private async Task Probe() => await Task.Yield();",
+      "test": "dotnet build src/DBAnonymizer.csproj" },
+    { "id": "B10", "description": "E4.2: tests override no longer matches; async test methods must then fail the build (caught = override is needed and effective)", "file": ".editorconfig",
+      "find": "[tests/**.cs]", "replace": "[tests/nomatch/**.cs]",
+      "test": "dotnet build src/DBAnonymizer.sln" }
+  ]
+}

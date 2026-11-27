@@ -1,0 +1,21 @@
+{ "test": "dotnet test --project tests/DBAnonymizer.Tests --filter-class DBAnonymizer.Tests.IndexPageTests --filter-class DBAnonymizer.Tests.ItemsToKeepModalTests --filter-class DBAnonymizer.Tests.StylesheetTests",
+  "breaks": [
+    { "id": "B3", "description": "r1 survivor (Q4): Remove buttons in the dialog lose their unique name", "file": "src/Components/ItemsToKeepModal.razor",
+      "find": "aria-label=\"Remove value @n\"", "replace": "aria-label=\"Remove value\"" },
+    { "id": "B5", "description": "r1 survivor (Q5): + button loses aria-describedby to its dynamic hint", "file": "src/Pages/Index.razor",
+      "find": "aria-describedby=\"addHelp\"", "replace": "data-x=\"addHelp\"" },
+    { "id": "B7", "description": "r1 survivor (Q1): btn-primary hover/focus back to #007bff (3.98:1)", "file": "src/wwwroot/css/site.css",
+      "find": "background-color: #0056b3;", "replace": "background-color: #007bff;" },
+    { "id": "B10", "description": "r1 survivor (Q3): Columns row aria-current on the wrong rows", "file": "src/Pages/Index.razor",
+      "find": "aria-current=\"@(SelectedColumn == column.Name ? \"true\" : null)\"", "replace": "aria-current=\"@(SelectedColumn != column.Name ? \"true\" : null)\"" },
+    { "id": "B11", "description": "U2 OnAfterRenderAsync: focus always goes to Add value, even when rows are left", "file": "src/Components/ItemsToKeepModal.razor",
+      "find": "Items.Count == 0 ? _addButton", "replace": "Items.Count >= 0 ? _addButton" },
+    { "id": "B12", "description": "U2 RemoveItem: focus goes to the next row instead of the previous one", "file": "src/Components/ItemsToKeepModal.razor",
+      "find": "_focusIndex = Math.Max(index - 1, 0);", "replace": "_focusIndex = Math.Max(index, 0);" },
+    { "id": "B13", "description": "U2 AddItem: ref array no longer grows on Add value", "file": "src/Components/ItemsToKeepModal.razor",
+      "find": "Items.Add(new ());\n        EnsureButtonRefs();", "replace": "Items.Add(new ());" },
+    { "id": "B14", "description": "U2 EnsureButtonRefs: condition inverted, array never grows", "file": "src/Components/ItemsToKeepModal.razor",
+      "find": "_removeButtons.Length < Items.Count", "replace": "_removeButtons.Length > Items.Count" },
+    { "id": "B15", "description": "Q2 fix: disabled btn-success back to Bootstrap #28a745 (3.13:1)", "file": "src/wwwroot/css/site.css",
+      "find": ".btn-success.disabled {\n  background-color: #1e7e34;", "replace": ".btn-success.disabled {\n  background-color: #28a745;" }
+  ] }

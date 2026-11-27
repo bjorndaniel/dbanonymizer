@@ -12,6 +12,8 @@
 | CHORE-007 | CI hardening | CHORE | S | done | devagents/CHORE-007-ci-hardening | 2026-11-27 | 2026-11-27 | $2.02 |
 | FEAT-001 | Warning when hosted protections are off | FEAT | M | done | devagents/FEAT-001-protections-off-warning | 2026-11-27 | 2026-11-27 | $7.57 |
 | BUG-002 | Integration tests leak LocalDB databases | BUG | S | done | devagents/BUG-002-test-db-leak | 2026-11-27 | 2026-11-27 | $8.67 |
+| CHORE-006 | Root editorconfig and Async method names | CHORE | M | done | devagents/CHORE-006-editorconfig-async | 2026-11-27 | 2026-11-27 | $8.67 |
+| BUG-001 | Accessibility gaps on the main page | BUG | M | done | devagents/BUG-001-accessibility-gaps | 2026-11-27 | 2026-11-27 | $11.68 |
 | CHORE-001 | Architecture document | CHORE | S | done | devagents/CHORE-001-architecture | 2026-11-27 | 2026-11-27 | $0.18 |
 | CHORE-002 | Coding guidelines | CHORE | S | done | devagents/CHORE-002-coding-guidelines | 2026-11-27 | 2026-11-27 | $1.39 |
 | CHORE-003 | Security model | CHORE | S | done | devagents/CHORE-003-security-model | 2026-11-27 | 2026-11-27 | $0.79 |

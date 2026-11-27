@@ -89,9 +89,9 @@ Everything you do afterwards, including **Execute**, uses the connection you con
 
 ### 2. Pick a table and a column
 
-- Click a table in the **Tables** panel. It is highlighted and its columns are listed in the **Columns** panel.
+- Click a table in the **Tables** panel (or Tab to it and press Enter). It is highlighted and its columns are listed in the **Columns** panel.
 - Click the column you want to anonymize. It is highlighted and shown under **Selected column** in the Replace settings panel.
-- Each column shows its data type, for example `nvarchar(50)`. Columns that can't be anonymized (non-text and computed columns) are dimmed, and the **+** button stays disabled for them.
+- Each column shows its data type, for example `nvarchar(50)`. Columns that can't be anonymized (non-text and computed columns) are shown in italics, and the **+** button stays disabled for them.
 
 Each panel has a filter box for large databases:
 
@@ -135,9 +135,9 @@ The **+** and shuffle buttons only become active once you have selected a column
 Sometimes certain rows should not be anonymized, such as a shared test account or an internal service user. To exclude them:
 
 1. Click the entry in the **Selected** panel.
-2. Click the red **ban** button (*Add values to keep*).
-3. In the dialog, click the **+** icon to add a row, then type the exact value to keep, for example `admin@mycompany.com`.
-4. Add as many values as you need. Use the trash icon to remove one.
+2. Click the white **ban** button (*Add values to keep*).
+3. In the dialog, click **Add value** to add a row, then type the exact value to keep, for example `admin@mycompany.com`.
+4. Add as many values as you need. Use **Remove** next to a value to remove it.
 5. Click **Save**.
 
 Rows where the column **exactly** matches one of these values are skipped when you execute. Empty rows are ignored. **Cancel** closes the dialog and throws away your changes.

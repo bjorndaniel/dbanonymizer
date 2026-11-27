@@ -1,0 +1,64 @@
+root = true
+
+[*]
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+
+[*.cs]
+csharp_style_namespace_declarations                             = file_scoped:warning
+
+dotnet_naming_rule.private_members_with_underscore.symbols      = private_fields
+dotnet_naming_rule.private_members_with_underscore.style        = prefix_underscore
+dotnet_naming_rule.private_members_with_underscore.severity     = suggestion
+
+dotnet_naming_symbols.private_fields.applicable_kinds           = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+
+dotnet_naming_style.prefix_underscore.capitalization            = camel_case
+dotnet_naming_style.prefix_underscore.required_prefix           = _
+
+# Private constants and static fields stay PascalCase
+dotnet_naming_rule.private_const_pascal.symbols                 = private_const_fields
+dotnet_naming_rule.private_const_pascal.style                   = pascal_case_style
+dotnet_naming_rule.private_const_pascal.severity                = suggestion
+
+dotnet_naming_symbols.private_const_fields.applicable_kinds           = field
+dotnet_naming_symbols.private_const_fields.applicable_accessibilities = private
+dotnet_naming_symbols.private_const_fields.required_modifiers         = const
+
+dotnet_naming_rule.private_static_pascal.symbols                = private_static_fields
+dotnet_naming_rule.private_static_pascal.style                  = pascal_case_style
+dotnet_naming_rule.private_static_pascal.severity               = suggestion
+
+dotnet_naming_symbols.private_static_fields.applicable_kinds           = field
+dotnet_naming_symbols.private_static_fields.applicable_accessibilities = private
+dotnet_naming_symbols.private_static_fields.required_modifiers         = static
+
+dotnet_naming_style.pascal_case_style.capitalization            = pascal_case
+
+# Expression-bodied members
+csharp_style_expression_bodied_methods                          = true : suggestion
+csharp_style_expression_bodied_constructors                     = true : silent
+csharp_style_expression_bodied_operators                        = true : silent
+csharp_style_expression_bodied_properties                       = true : suggestion
+csharp_style_expression_bodied_indexers                         = true : silent
+csharp_style_expression_bodied_accessors                        = true : silent
+
+# Async methods must have the "Async" suffix (error). IDE1006 at error makes every naming rule fail the build.
+dotnet_diagnostic.IDE1006.severity                              = error
+
+dotnet_naming_rule.async_methods_end_in_async.symbols           = async_methods
+dotnet_naming_rule.async_methods_end_in_async.style             = end_in_async
+dotnet_naming_rule.async_methods_end_in_async.severity          = error
+
+dotnet_naming_symbols.async_methods.applicable_kinds            = method
+dotnet_naming_symbols.async_methods.applicable_accessibilities  = *
+dotnet_naming_symbols.async_methods.required_modifiers          = async
+
+dotnet_naming_style.end_in_async.required_suffix                = Async
+dotnet_naming_style.end_in_async.capitalization                 = pascal_case
+
+# Test names are sentences (CG54)
+[tests/**.cs]
+dotnet_naming_rule.async_methods_end_in_async.severity          = none
