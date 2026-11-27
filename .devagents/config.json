@@ -75,5 +75,18 @@
     "security-reviewer": "Bruce",
     "ux-reviewer": "Mavis"
   },
-  "nameTheme": "Cryptographers"
+  "nameTheme": "Cryptographers",
+  "quality": {
+    "mutation": {
+      "command": "node .config/stryker-mutate.mjs {out}/stryker {files}",
+      "report": "{out}/stryker/reports/mutation-report.json",
+      "results": "survivors in the clear-text summary",
+      "timeoutMinutes": 90
+    },
+    "coverage": {
+      "command": "node .config/coverage-cobertura.mjs {out}",
+      "report": "{out}/coverage.cobertura.xml"
+    }
+  },
+  "assurance": "standard"
 }

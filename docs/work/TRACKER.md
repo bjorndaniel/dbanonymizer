@@ -13,3 +13,4 @@
 | CHORE-002 | Coding guidelines | CHORE | S | done | devagents/CHORE-002-coding-guidelines | 2026-11-27 | 2026-11-27 | $1.39 |
 | CHORE-003 | Security model | CHORE | S | done | devagents/CHORE-003-security-model | 2026-11-27 | 2026-11-27 | $0.79 |
 | CHORE-004 | UX guidelines | CHORE | S | done | devagents/CHORE-004-ux-guidelines | 2026-11-27 | 2026-11-27 | $0.82 |
+| CHORE-005 | Quality tools | CHORE | S | done | devagents/CHORE-005-quality-tools | 2026-11-27 | 2026-11-27 | $4.90 |
