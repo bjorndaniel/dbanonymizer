@@ -9,6 +9,7 @@
 
 | ID | Name | Type | Size | Status | Branch | Opened | Updated | Cost |
 |----|------|------|------|--------|--------|--------|---------|------|
+| CHORE-008 | Favicon from bjorndaniel.se | CHORE | S | done | devagents/CHORE-008-favicon | 2026-11-28 | 2026-11-28 | $3.44 |
 | CHORE-007 | CI hardening | CHORE | S | done | devagents/CHORE-007-ci-hardening | 2026-11-27 | 2026-11-27 | $2.02 |
 | FEAT-001 | Warning when hosted protections are off | FEAT | M | done | devagents/FEAT-001-protections-off-warning | 2026-11-27 | 2026-11-27 | $7.57 |
 | BUG-002 | Integration tests leak LocalDB databases | BUG | S | done | devagents/BUG-002-test-db-leak | 2026-11-27 | 2026-11-27 | $8.67 |
