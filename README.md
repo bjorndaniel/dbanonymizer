@@ -377,7 +377,7 @@ tests/
 └── DBAnonymizer.Tests/          # xUnit unit tests, SQL Server integration tests, bUnit page tests
 ```
 
-**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4 (CSS 4.0, JS 4.6.2), jQuery 3.7.1 slim (served from the app, no CDN), Open Iconic, [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), [Bogus](https://github.com/bchavez/Bogus), Microsoft.Data.SqlClient, xUnit v3, bUnit.
+**Tech stack:** .NET 10 / ASP.NET Core 10, Blazor Server, Bootstrap 4 (CSS 4.0, JS 4.6.2), jQuery 3.7.1 slim (served from the app, no CDN), Open Iconic, site icons from bjorndaniel.se (vendored in `src/wwwroot`), [Blazored.Modal](https://github.com/Blazored/Modal), [Blazored.LocalStorage](https://github.com/Blazored/LocalStorage), [BlazorSize](https://github.com/EdCharbeneau/BlazorSize), [Bogus](https://github.com/bchavez/Bogus), Microsoft.Data.SqlClient, xUnit v3, bUnit.
 
 ---
 

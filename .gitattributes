@@ -1,2 +1,4 @@
 # DevAgents: parallel branches each add a tracker row
 docs/work/TRACKER.md merge=union
+src/wwwroot/favicon.ico binary
+src/wwwroot/img/icons/** binary

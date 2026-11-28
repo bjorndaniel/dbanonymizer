@@ -1,0 +1,14 @@
+{ "test": "dotnet test tests/DBAnonymizer.Tests/DBAnonymizer.Tests.csproj --filter \"FullyQualifiedName~FaviconTests\"",
+  "breaks": [
+    { "id": "B1", "description": "AC2/E2.4: mask-icon color changed", "file": "src/Pages/_Host.cshtml",
+      "find": "color=\"#191919\"", "replace": "color=\"#000000\"" },
+    { "id": "B2", "description": "AC2/E2.2: 16x16 link points at the 32x32 file", "file": "src/Pages/_Host.cshtml",
+      "find": "sizes=\"16x16\" href=\"img/icons/favicon-16x16.png\"", "replace": "sizes=\"16x16\" href=\"img/icons/favicon-32x32.png\"" },
+    { "id": "B3", "description": "AC4/CG14: root favicon hot-linked from bjorndaniel.se", "file": "src/Pages/_Host.cshtml",
+      "find": "<link rel=\"icon\" href=\"favicon.ico\" />", "replace": "<link rel=\"icon\" href=\"https://bjorndaniel.se/favicon.ico\" />" },
+    { "id": "B4", "description": "AC3/E3.1: manifest link added", "file": "src/Pages/_Host.cshtml",
+      "find": "color=\"#191919\" />", "replace": "color=\"#191919\" />\n    <link rel=\"manifest\" href=\"site.webmanifest\" />" },
+    { "id": "B5", "description": "AC2/E2.4: one byte of the vendored SVG changed", "file": "src/wwwroot/img/icons/safari-pinned-tab.svg",
+      "find": "potrace 1.11", "replace": "potrace 1.12" }
+  ]
+}
